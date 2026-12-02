@@ -8,7 +8,9 @@ import {
     ClipboardCheck,
     Loader2,
     PackageCheck,
+    Plus,
     Printer,
+    Trash2,
     X,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -16,8 +18,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Separator } from "@/components/ui/separator";
-import type { WarehouseReceiptTypeOption, WarehouseReceivingLine, WarehouseReceivingOrder } from "../types";
+import type {
+    UnlistedProductDraft,
+    WarehouseCatalogProductOption,
+    WarehouseReceiptTypeOption,
+    WarehouseReceivingLine,
+    WarehouseReceivingOrder
+} from "../types";
 import { isReceiptQuantityOverRemaining } from "../quantity-validation";
 
 function formatAmount(value: number | null, currency: string) {
@@ -75,6 +84,9 @@ export interface WarehouseReceivingDetailModalProps {
     selectedOrder: WarehouseReceivingOrder | null;
     selectedLines: WarehouseReceivingLine[];
     quantities: Record<number, string>;
+    addedLines: UnlistedProductDraft[];
+    supplierProducts: WarehouseCatalogProductOption[];
+    supplierProductsLoading: boolean;
     receiptNumber: string;
     supplierDocumentTypeId: number | null;
     receiptDate: string;
@@ -84,6 +96,9 @@ export interface WarehouseReceivingDetailModalProps {
     submitting: string | null;
     printing: boolean;
     updateQuantity: (lineId: number, value: string) => void;
+    addUnlistedProduct: (product: WarehouseCatalogProductOption, quantity: string) => void;
+    updateUnlistedRowQuantity: (tempId: string, value: string) => void;
+    removeUnlistedRow: (tempId: string) => void;
     setReceiptNumber: (value: string) => void;
     setSupplierDocumentTypeId: (value: number | null) => void;
     setReceiptDate: (value: string) => void;
@@ -99,6 +114,9 @@ export default function WarehouseReceivingDetailModal({
     selectedOrder,
     selectedLines,
     quantities,
+    addedLines,
+    supplierProducts,
+    supplierProductsLoading,
     receiptNumber,
     supplierDocumentTypeId,
     receiptDate,
@@ -108,6 +126,9 @@ export default function WarehouseReceivingDetailModal({
     submitting,
     printing,
     updateQuantity,
+    addUnlistedProduct,
+    updateUnlistedRowQuantity,
+    removeUnlistedRow,
     setReceiptNumber,
     setSupplierDocumentTypeId,
     setReceiptDate,
@@ -116,19 +137,115 @@ export default function WarehouseReceivingDetailModal({
     submitToQa,
     printSummary
 }: WarehouseReceivingDetailModalProps) {
+    const [isAddProductOpen, setIsAddProductOpen] = React.useState(false);
+    const [selectedProductType, setSelectedProductType] = React.useState<string>("");
+    const [selectedProductGroupKey, setSelectedProductGroupKey] = React.useState<string>("");
+    const [selectedVariantProductId, setSelectedVariantProductId] = React.useState<string>("");
+    const [dialogQuantity, setDialogQuantity] = React.useState<string>("1");
+    const lastAddedRowRef = React.useRef<HTMLTableRowElement | null>(null);
+
+    React.useEffect(() => {
+        if (!isOpen) {
+            setIsAddProductOpen(false);
+            setSelectedProductType("");
+            setSelectedProductGroupKey("");
+            setSelectedVariantProductId("");
+            setDialogQuantity("1");
+        }
+    }, [isOpen]);
+
     if (!isOpen) return null;
 
     const isStarted = selectedOrder?.status === "Warehouse Receiving";
     const isPendingQa = selectedOrder?.status === "QA Receiving";
-    const isReceived = selectedOrder?.status === "Received";
-    const hasRemainingQuantity = selectedLines.some(line => line.remainingQuantity > 1e-9);
+    const isReceived = selectedOrder?.status === "Received" || selectedOrder?.inventoryStatus === 6 || Boolean(selectedOrder?.isPostedAmounts);
     const actionBusy = submitting !== null || printing;
-    const totalEntered = selectedLines.reduce((sum, line) => sum + Math.max(0, Number(quantities[line.lineId] || 0)), 0);
+    const orderCurrency = (selectedOrder?.currencyCode || "PHP").trim().toUpperCase();
+    const isForeignCurrency = orderCurrency !== "PHP";
+    const existingEntered = selectedLines.reduce((sum, line) => sum + Math.max(0, Number(quantities[line.lineId] || 0)), 0);
+    const addedEntered = addedLines.reduce((sum, row) => sum + Math.max(0, Number(row.quantity || 0)), 0);
+    const totalEntered = existingEntered + addedEntered;
+    const hasIncompleteAddedRow = addedLines.some(row => Math.max(0, Number(row.quantity || 0)) <= 0);
     const overReceivingLines = selectedLines.filter(line => isReceiptQuantityOverRemaining(Math.max(0, Number(quantities[line.lineId] || 0)), line.allowableQuantity));
-    const overReceivingQuantity = overReceivingLines.reduce((sum, line) => sum + Math.max(0, Number(quantities[line.lineId] || 0) - line.allowableQuantity), 0);
+    const overReceivingQuantity = overReceivingLines.reduce((sum, line) => sum + Math.max(0, Number(quantities[line.lineId] || 0) - line.allowableQuantity), 0) + addedEntered;
     const totalOrdered = selectedLines.reduce((sum, line) => sum + Math.max(0, line.orderedQuantity), 0);
     const totalReceivedToDate = selectedLines.reduce((sum, line) => sum + Math.max(0, line.previouslyReceivedQuantity), 0);
     const totalRemaining = selectedLines.reduce((sum, line) => sum + Math.max(0, line.remainingQuantity), 0);
+    const existingProductIds = new Set(selectedLines.map(line => line.productId));
+    const addedProductIds = new Set(addedLines.map(line => line.productId));
+    const supplierProductMap = new Map(supplierProducts.map(item => [item.productId, item]));
+
+    const availableSupplierProducts = supplierProducts.filter(
+        item => !existingProductIds.has(item.productId) && !addedProductIds.has(item.productId)
+    );
+    const productTypeOptions = [...new Map(
+        availableSupplierProducts
+            .filter(item => item.productType !== null)
+            .map(item => [String(item.productType), { value: String(item.productType), label: item.productTypeName }])
+    ).values()].sort((a, b) => a.label.localeCompare(b.label));
+
+    const productsForSelectedType = selectedProductType
+        ? availableSupplierProducts.filter(item => String(item.productType) === selectedProductType)
+        : [];
+
+    // Group supplier-linked variants by base product (parentId ?? productId) for Product -> UOM selection
+    const productGroupsMap = new Map<string, { groupKey: string; label: string; variants: WarehouseCatalogProductOption[] }>();
+    for (const item of productsForSelectedType) {
+        const groupKey = String(item.parentId ?? item.productId);
+        const existingGroup = productGroupsMap.get(groupKey);
+        if (existingGroup) {
+            existingGroup.variants.push(item);
+        } else {
+            productGroupsMap.set(groupKey, {
+                groupKey,
+                label: item.productCode ? `${item.productName} (${item.productCode})` : item.productName,
+                variants: [item]
+            });
+        }
+    }
+    const filteredDialogProducts = [...productGroupsMap.values()]
+        .sort((a, b) => a.label.localeCompare(b.label))
+        .map(group => ({ value: group.groupKey, label: group.label }));
+
+    const selectedGroupVariants = selectedProductGroupKey
+        ? (productGroupsMap.get(selectedProductGroupKey)?.variants || [])
+        : [];
+
+    const selectedDialogProduct = selectedVariantProductId
+        ? supplierProductMap.get(Number(selectedVariantProductId)) || null
+        : null;
+    const parsedDialogQty = Math.max(0, Number(dialogQuantity || 0));
+
+    const handleOpenAddDialog = () => {
+        setSelectedProductType("");
+        setSelectedProductGroupKey("");
+        setSelectedVariantProductId("");
+        setDialogQuantity("1");
+        setIsAddProductOpen(true);
+    };
+
+    const handleSelectProductGroup = (groupKey: string) => {
+        setSelectedProductGroupKey(groupKey);
+        const variants = productGroupsMap.get(groupKey)?.variants || [];
+        if (variants.length === 1) {
+            setSelectedVariantProductId(String(variants[0].productId));
+        } else {
+            setSelectedVariantProductId("");
+        }
+    };
+
+    const handleConfirmAddProduct = () => {
+        if (!selectedDialogProduct || parsedDialogQty <= 0) return;
+        addUnlistedProduct(selectedDialogProduct, String(Math.round(parsedDialogQty)));
+        setIsAddProductOpen(false);
+        setSelectedProductType("");
+        setSelectedProductGroupKey("");
+        setSelectedVariantProductId("");
+        setDialogQuantity("1");
+        window.setTimeout(() => {
+            lastAddedRowRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }, 50);
+    };
 
     const selectedDocTypeOption = receiptTypeOptions.find(opt => opt.id === supplierDocumentTypeId) || null;
     const maxReceiptNumberLength = selectedDocTypeOption?.maxLength || 40;
@@ -231,7 +348,9 @@ export default function WarehouseReceivingDetailModal({
                             {isReceived ? (
                                 <Alert className="border-emerald-300 bg-emerald-50 text-emerald-950">
                                     <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                                    <AlertTitle>Purchase order fully received</AlertTitle>
+                                    <AlertTitle>
+                                        {selectedOrder.isPostedAmounts ? "Purchase order posted in Purchase Amounts" : "Purchase order fully received"}
+                                    </AlertTitle>
                                     <AlertDescription>
                                         This purchase order is complete and is shown for receipt history and reference. No additional warehouse receipt can be started.
                                     </AlertDescription>
@@ -297,7 +416,7 @@ export default function WarehouseReceivingDetailModal({
                                             const val = event.target.value ? Number(event.target.value) : null;
                                             setSupplierDocumentTypeId(val);
                                         }}
-                                        disabled={!isStarted || actionBusy}
+                                        disabled={!isStarted || isReceived || actionBusy}
                                         className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                                     >
                                         <option value="">Select Receipt Type...</option>
@@ -317,7 +436,7 @@ export default function WarehouseReceivingDetailModal({
                                         value={receiptNumber}
                                         maxLength={maxReceiptNumberLength}
                                         onChange={event => setReceiptNumber(event.target.value)}
-                                        disabled={!isStarted || actionBusy}
+                                        disabled={!isStarted || isReceived || actionBusy}
                                         placeholder={`Enter receipt number (max ${maxReceiptNumberLength})`}
                                     />
                                 </div>
@@ -330,7 +449,7 @@ export default function WarehouseReceivingDetailModal({
                                         type="date"
                                         value={receiptDate}
                                         onChange={event => setReceiptDate(event.target.value)}
-                                        disabled={!isStarted || actionBusy}
+                                        disabled={!isStarted || isReceived || actionBusy}
                                     />
                                 </div>
                             </div>
@@ -339,48 +458,69 @@ export default function WarehouseReceivingDetailModal({
 
                             {/* Purchase Order Lines Table Section */}
                             <div className="space-y-3">
-                                <div className="flex items-end justify-between gap-3">
+                                <div className="flex flex-wrap items-end justify-between gap-3">
                                     <div>
                                         <h4 className="font-semibold text-sm">Purchase-order lines</h4>
                                         <p className="text-xs text-muted-foreground">
-                                            Confirm received quantities per item. Overages are flagged for review.
+                                            Confirm received quantities per item. Overages and unlisted items are flagged for review.
                                         </p>
                                     </div>
-                                    <div className="text-right text-xs">
-                                        <p className="text-muted-foreground">Entered quantity</p>
-                                        <p className="font-semibold text-foreground">{totalEntered.toLocaleString()} units</p>
+                                    <div className="flex items-center gap-4">
+                                        {isStarted && !isReceived && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={handleOpenAddDialog}
+                                                disabled={actionBusy}
+                                            >
+                                                <Plus className="mr-1.5 h-3.5 w-3.5" /> Add Product
+                                            </Button>
+                                        )}
+                                        <div className="text-right text-xs">
+                                            <p className="text-muted-foreground">Entered quantity</p>
+                                            <p className="font-semibold text-foreground">{totalEntered.toLocaleString()} units</p>
+                                        </div>
                                     </div>
                                 </div>
 
-                                {overReceivingLines.length > 0 && (
+                                {(overReceivingLines.length > 0 || addedEntered > 0) && (
                                     <Alert className="border-amber-300 bg-amber-50 text-amber-950">
                                         <AlertTriangle className="h-4 w-4 text-amber-600" />
-                                        <AlertTitle>Over-receiving notice</AlertTitle>
+                                        <AlertTitle>Over-receiving / unlisted item notice</AlertTitle>
                                         <AlertDescription>
-                                            {formatQuantity(overReceivingQuantity)} units above the unreceived balance will be recorded and flagged for QA review.
+                                            {formatQuantity(overReceivingQuantity)} units above the unreceived PO balance will be recorded and flagged for QA and Finance review.
                                         </AlertDescription>
                                     </Alert>
                                 )}
 
                                 <div className="overflow-x-auto rounded-lg border">
-                                    <table className="w-full min-w-[720px] text-sm">
+                                    <table className="w-full min-w-[780px] text-sm">
                                         <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
                                             <tr>
                                                 <th className="px-4 py-3">Product</th>
                                                 <th className="px-4 py-3 text-right">Ordered</th>
                                                 <th className="px-4 py-3 text-right">Previously received</th>
                                                 <th className="px-4 py-3 text-right">Remaining</th>
-                                                <th className="w-48 px-4 py-3">Receiving quantity</th>
+                                                <th className="w-52 px-4 py-3">Receiving quantity</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y">
                                             {selectedLines.map(line => {
                                                 const entered = Math.max(0, Number(quantities[line.lineId] || 0));
                                                 const overage = Math.max(0, entered - line.allowableQuantity);
+                                                const isUnlistedLine = Boolean(line.isUnlisted || line.orderedQuantity <= 0);
                                                 return (
-                                                    <tr key={line.lineId}>
+                                                    <tr key={line.lineId} className={isUnlistedLine ? "bg-amber-50/30" : undefined}>
                                                         <td className="px-4 py-3">
-                                                            <p className="font-medium text-foreground">{line.productName}</p>
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <p className="font-medium text-foreground">{line.productName}</p>
+                                                                {isUnlistedLine && (
+                                                                    <Badge variant="outline" className="border-amber-300 bg-amber-50 text-[10px] font-semibold text-amber-800">
+                                                                        Unlisted / Added Item
+                                                                    </Badge>
+                                                                )}
+                                                            </div>
                                                             <p className="text-xs text-muted-foreground">{line.productCode || `Line ${line.lineId}`}</p>
                                                         </td>
                                                         <td className="px-4 py-3 text-right text-muted-foreground">{line.orderedQuantity.toLocaleString()}</td>
@@ -394,7 +534,7 @@ export default function WarehouseReceivingDetailModal({
                                                                     step="any"
                                                                     value={quantities[line.lineId] ?? ""}
                                                                     onChange={event => updateQuantity(line.lineId, event.target.value)}
-                                                                    disabled={!isStarted || actionBusy}
+                                                                    disabled={!isStarted || isReceived || actionBusy}
                                                                     aria-label={`Receiving quantity for ${line.productName}`}
                                                                     className={overage > 1e-9 ? "border-amber-400 focus-visible:ring-amber-400" : undefined}
                                                                 />
@@ -404,6 +544,80 @@ export default function WarehouseReceivingDetailModal({
                                                                         +{formatQuantity(overage)} units over remaining
                                                                     </p>
                                                                 )}
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
+                                            {addedLines.map((row, index) => {
+                                                const enteredQty = Math.max(0, Number(row.quantity || 0));
+                                                const isLast = index === addedLines.length - 1;
+                                                return (
+                                                    <tr
+                                                        key={row.tempId}
+                                                        ref={isLast ? lastAddedRowRef : undefined}
+                                                        className="bg-amber-50/40"
+                                                    >
+                                                        <td className="px-4 py-3">
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <p className="font-medium text-foreground">{row.productName}</p>
+                                                                <Badge variant="outline" className="border-amber-300 bg-amber-100/80 text-[10px] font-semibold text-amber-900">
+                                                                    Unlisted / Added Item
+                                                                </Badge>
+                                                                {row.productTypeName && (
+                                                                    <Badge variant="secondary" className="text-[10px] font-medium">
+                                                                        {row.productTypeName}
+                                                                    </Badge>
+                                                                )}
+                                                                {row.uomShortcut && (
+                                                                    <Badge variant="outline" className="text-[10px] font-medium">
+                                                                        {row.uomShortcut}
+                                                                    </Badge>
+                                                                )}
+                                                            </div>
+                                                            <p className="text-xs text-muted-foreground">
+                                                                {row.productCode || `Product #${row.productId}`} · Unit cost:{" "}
+                                                                <span className="font-medium text-foreground">
+                                                                    {isForeignCurrency
+                                                                        ? `${formatAmount(row.unitPriceForeign, orderCurrency)} (${formatAmount(row.unitPricePhp, "PHP")})`
+                                                                        : formatAmount(row.unitPricePhp, "PHP")}
+                                                                </span>
+                                                            </p>
+                                                        </td>
+                                                        <td className="px-4 py-3 text-right text-muted-foreground">0</td>
+                                                        <td className="px-4 py-3 text-right text-muted-foreground">0</td>
+                                                        <td className="px-4 py-3 text-right font-medium text-foreground">0</td>
+                                                        <td className="px-4 py-3">
+                                                            <div className="flex items-start gap-2">
+                                                                <div className="flex-1 space-y-1">
+                                                                    <Input
+                                                                        type="number"
+                                                                        min="1"
+                                                                        step="1"
+                                                                        value={row.quantity}
+                                                                        onChange={event => updateUnlistedRowQuantity(row.tempId, event.target.value)}
+                                                                        disabled={!isStarted || isReceived || actionBusy}
+                                                                        placeholder="Qty"
+                                                                        aria-label={`Receiving quantity for unlisted item ${row.productName}`}
+                                                                        className={enteredQty > 0 ? "border-amber-400 focus-visible:ring-amber-400" : undefined}
+                                                                    />
+                                                                    {enteredQty > 0 && (
+                                                                        <p className="text-[11px] font-medium text-amber-700">
+                                                                            +{formatQuantity(enteredQty)} unlisted units
+                                                                        </p>
+                                                                    )}
+                                                                </div>
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="ghost"
+                                                                    size="icon"
+                                                                    onClick={() => removeUnlistedRow(row.tempId)}
+                                                                    disabled={!isStarted || isReceived || actionBusy}
+                                                                    aria-label="Remove unlisted product row"
+                                                                    className="h-9 w-9 shrink-0 text-muted-foreground hover:text-destructive"
+                                                                >
+                                                                    <Trash2 className="h-4 w-4" />
+                                                                </Button>
                                                             </div>
                                                         </td>
                                                     </tr>
@@ -462,7 +676,16 @@ export default function WarehouseReceivingDetailModal({
                                                                     .filter(line => line.receivedQuantity > 1e-9)
                                                                     .map(line => (
                                                                         <tr key={`${receipt.id ?? receipt.receiptNumber}-${line.lineId}`}>
-                                                                            <td className="px-3 py-2 font-medium">{line.productName}</td>
+                                                                            <td className="px-3 py-2 font-medium">
+                                                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                                                    <span>{line.productName}</span>
+                                                                                    {(line.isUnlisted || line.isOverReceived) && (
+                                                                                        <Badge variant="outline" className="border-amber-300 bg-amber-50 text-[10px] font-semibold text-amber-800">
+                                                                                            {line.isUnlisted ? "Unlisted" : "Overage"}
+                                                                                        </Badge>
+                                                                                    )}
+                                                                                </div>
+                                                                            </td>
                                                                             <td className="px-3 py-2 text-muted-foreground">{line.productCode || `Line ${line.lineId}`}</td>
                                                                             <td className="px-3 py-2 text-right font-semibold">{formatQuantity(line.receivedQuantity)}</td>
                                                                         </tr>
@@ -483,9 +706,14 @@ export default function WarehouseReceivingDetailModal({
                 {/* Modal Footer Actions */}
                 {!loading && !error && selectedOrder && (
                     <div className="border-t bg-muted/20 px-6 py-4 flex flex-col gap-3">
-                        {isStarted && !isReceived && hasRemainingQuantity && (
+                        {isStarted && !isReceived && (
                             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                                {totalEntered <= 0 ? (
+                                {hasIncompleteAddedRow ? (
+                                    <span className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400 font-medium">
+                                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                        Please select a product and enter a quantity greater than 0 for each added row (or remove unused rows).
+                                    </span>
+                                ) : totalEntered <= 0 ? (
                                     <span className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400 font-medium">
                                         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                                         Please enter a receiving quantity greater than 0 to save or complete this receipt.
@@ -503,15 +731,14 @@ export default function WarehouseReceivingDetailModal({
                                 Close
                             </Button>
                             <div className="flex flex-wrap items-center gap-2">
-                                {isReceived || !hasRemainingQuantity ? (
+                                {isReceived ? (
                                     <span className="text-xs font-medium text-emerald-700">
                                         Warehouse receiving is complete for this PO.
                                     </span>
                                 ) : !isStarted ? (
                                     <Button
                                         onClick={() => void start()}
-                                        disabled={actionBusy || !hasRemainingQuantity}
-                                        title={!hasRemainingQuantity ? "No remaining quantity is available for another warehouse receipt." : undefined}
+                                        disabled={actionBusy}
                                     >
                                         {submitting === "start" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                                         <PackageCheck className="mr-2 h-4 w-4" /> {selectedOrder.receiptHistory.length > 0 ? "Start Next Warehouse Receipt" : "Start Warehouse Receiving"}
@@ -526,16 +753,18 @@ export default function WarehouseReceivingDetailModal({
                                         <Button
                                             variant="outline"
                                             onClick={() => void saveDraft()}
-                                            disabled={actionBusy || totalEntered <= 0}
+                                            disabled={actionBusy || totalEntered <= 0 || hasIncompleteAddedRow}
                                             title={totalEntered <= 0 ? "Enter at least one received quantity before saving a draft." : undefined}
                                         >
                                             {submitting === "save_draft" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Save Draft
                                         </Button>
                                         <Button
                                             onClick={() => void submitToQa()}
-                                            disabled={actionBusy || totalEntered <= 0 || !supplierDocumentTypeId || !receiptNumber.trim()}
+                                            disabled={actionBusy || totalEntered <= 0 || hasIncompleteAddedRow || !supplierDocumentTypeId || !receiptNumber.trim()}
                                             title={
-                                                totalEntered <= 0
+                                                hasIncompleteAddedRow
+                                                    ? "Complete or remove all added product rows before submitting to QA."
+                                                    : totalEntered <= 0
                                                     ? "Enter at least one received quantity before submitting to QA."
                                                     : !supplierDocumentTypeId
                                                     ? "Select a Receipt Type before submitting to QA."
@@ -554,6 +783,175 @@ export default function WarehouseReceivingDetailModal({
                     </div>
                 )}
             </div>
+
+            {/* Add Unlisted Product Dialog */}
+            {isAddProductOpen && selectedOrder && (
+                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+                    <div className="w-full max-w-lg rounded-xl border bg-background shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+                        <div className="flex items-center justify-between border-b bg-muted/30 px-5 py-3.5">
+                            <div>
+                                <h3 className="text-sm font-bold text-foreground">Add Unlisted Product</h3>
+                                <p className="text-xs text-muted-foreground">
+                                    Supplier: {selectedOrder.supplierName} · Currency: {orderCurrency}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsAddProductOpen(false)}
+                                className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                aria-label="Close add product dialog"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+
+                        <div className="space-y-4 p-5">
+                            {supplierProductsLoading ? (
+                                <div className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground">
+                                    <Loader2 className="h-4 w-4 animate-spin" /> Loading supplier catalog...
+                                </div>
+                            ) : availableSupplierProducts.length === 0 ? (
+                                <Alert>
+                                    <AlertCircle className="h-4 w-4" />
+                                    <AlertTitle>No available supplier products</AlertTitle>
+                                    <AlertDescription>
+                                        There are no additional active products linked to {selectedOrder.supplierName} that are not already on this purchase order.
+                                    </AlertDescription>
+                                </Alert>
+                            ) : (
+                                <>
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="unlisted-product-type" className="text-xs font-medium">
+                                            Product Type <span className="text-destructive">*</span>
+                                        </Label>
+                                        <select
+                                            id="unlisted-product-type"
+                                            value={selectedProductType}
+                                            onChange={event => {
+                                                setSelectedProductType(event.target.value);
+                                                setSelectedProductGroupKey("");
+                                                setSelectedVariantProductId("");
+                                            }}
+                                            className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+                                        >
+                                            <option value="">Select Product Type...</option>
+                                            {productTypeOptions.map(option => (
+                                                <option key={option.value} value={option.value}>
+                                                    {option.label}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <Label className="text-xs font-medium">
+                                            Product / SKU <span className="text-destructive">*</span>
+                                        </Label>
+                                        <SearchableSelect
+                                            options={filteredDialogProducts}
+                                            value={selectedProductGroupKey}
+                                            onValueChange={handleSelectProductGroup}
+                                            placeholder={
+                                                !selectedProductType
+                                                    ? "Select a product type first..."
+                                                    : filteredDialogProducts.length === 0
+                                                        ? "No products available for this type"
+                                                        : "Search supplier product / SKU..."
+                                            }
+                                            disabled={!selectedProductType || filteredDialogProducts.length === 0}
+                                            className="h-9 w-full"
+                                        />
+                                    </div>
+
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="unlisted-product-uom" className="text-xs font-medium">
+                                                Unit of Measurement (UOM) <span className="text-destructive">*</span>
+                                            </Label>
+                                            <select
+                                                id="unlisted-product-uom"
+                                                value={selectedVariantProductId}
+                                                onChange={event => setSelectedVariantProductId(event.target.value)}
+                                                disabled={!selectedProductGroupKey || selectedGroupVariants.length === 0}
+                                                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                                            >
+                                                <option value="">
+                                                    {!selectedProductGroupKey ? "Select a product first..." : "Select UOM..."}
+                                                </option>
+                                                {selectedGroupVariants.map(variant => (
+                                                    <option key={variant.productId} value={String(variant.productId)}>
+                                                        {variant.uomName} ({variant.uomShortcut})
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="unlisted-product-qty" className="text-xs font-medium">
+                                                Receiving Quantity <span className="text-destructive">*</span>
+                                            </Label>
+                                            <Input
+                                                id="unlisted-product-qty"
+                                                type="number"
+                                                min="1"
+                                                step="1"
+                                                value={dialogQuantity}
+                                                onChange={event => setDialogQuantity(event.target.value)}
+                                                disabled={!selectedDialogProduct}
+                                                placeholder="Enter received quantity"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    {selectedDialogProduct && (
+                                        <div className="rounded-lg border bg-muted/20 p-3 text-xs space-y-1.5">
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-muted-foreground">
+                                                    Unit Cost (read-only · per {selectedDialogProduct.uomShortcut})
+                                                </span>
+                                                <span className="font-semibold text-foreground">
+                                                    {isForeignCurrency
+                                                        ? formatAmount(selectedDialogProduct.unitPriceForeign, orderCurrency)
+                                                        : formatAmount(selectedDialogProduct.unitPricePhp, "PHP")}
+                                                </span>
+                                            </div>
+                                            {isForeignCurrency && (
+                                                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                                                    <span>PHP Equivalent</span>
+                                                    <span>{formatAmount(selectedDialogProduct.unitPricePhp, "PHP")}</span>
+                                                </div>
+                                            )}
+                                            <Separator className="my-1" />
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-muted-foreground">Estimated Line Total</span>
+                                                <span className="font-semibold text-foreground">
+                                                    {isForeignCurrency
+                                                        ? `${formatAmount(selectedDialogProduct.unitPriceForeign * parsedDialogQty, orderCurrency)} (${formatAmount(selectedDialogProduct.unitPricePhp * parsedDialogQty, "PHP")})`
+                                                        : formatAmount(selectedDialogProduct.unitPricePhp * parsedDialogQty, "PHP")}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 border-t bg-muted/20 px-5 py-3">
+                            <Button type="button" variant="outline" size="sm" onClick={() => setIsAddProductOpen(false)}>
+                                Cancel
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                onClick={handleConfirmAddProduct}
+                                disabled={!selectedDialogProduct || parsedDialogQty <= 0}
+                            >
+                                <Plus className="mr-1.5 h-3.5 w-3.5" /> Add to Receipt
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

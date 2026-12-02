@@ -79,6 +79,9 @@ export default function WarehouseReceivingModule({ mode = "queue", purchaseOrder
         selectedOrder,
         selectedLines,
         quantities,
+        addedLines,
+        supplierProducts,
+        supplierProductsLoading,
         receiptNumber,
         supplierDocumentTypeId,
         receiptDate,
@@ -108,6 +111,9 @@ export default function WarehouseReceivingModule({ mode = "queue", purchaseOrder
         setStatus,
         setPage,
         updateQuantity,
+        addUnlistedProduct,
+        updateUnlistedRowQuantity,
+        removeUnlistedRow,
         setReceiptNumber,
         setSupplierDocumentTypeId,
         setReceiptDate,
@@ -134,7 +140,7 @@ export default function WarehouseReceivingModule({ mode = "queue", purchaseOrder
 
     const isStarted = selectedOrder?.status === "Warehouse Receiving";
     const isPendingQa = selectedOrder?.status === "QA Receiving";
-    const isReceived = selectedOrder?.status === "Received";
+    const isReceived = selectedOrder?.status === "Received" || selectedOrder?.inventoryStatus === 6 || Boolean(selectedOrder?.isPostedAmounts);
     const hasRemainingQuantity = selectedLines.some(line => line.remainingQuantity > 1e-9);
     const actionBusy = submitting !== null || printing;
     const totalEntered = selectedLines.reduce((sum, line) => sum + Math.max(0, Number(quantities[line.lineId] || 0)), 0);
@@ -279,7 +285,7 @@ export default function WarehouseReceivingModule({ mode = "queue", purchaseOrder
                                                 <td className="whitespace-nowrap px-4 py-4 text-right"><span className="font-medium">{primaryTotal(order)}</span>{order.currencyCode !== "PHP" && <span className="block text-xs text-muted-foreground">{formatAmount(order.totalPhpAmount, "PHP")} base</span>}</td>
                                                 <td className="max-w-64 px-4 py-4"><span className="block truncate text-muted-foreground" title={order.remarks || undefined}>{order.remarks || "-"}</span></td>
                                                 <td className="px-4 py-4"><Badge variant="outline" className={statusClass(order.status)}>{statusLabel(order.status)}</Badge></td>
-                                                <td className="px-4 py-4 text-right"><Button size="sm" variant={order.status === "Received" ? "outline" : "default"} onClick={() => void handleOpenOrder(order)}>{order.status === "Received" ? "View" : "Open"}</Button></td>
+                                                <td className="px-4 py-4 text-right"><Button size="sm" variant={order.status === "Received" || order.isPostedAmounts ? "outline" : "default"} onClick={() => void handleOpenOrder(order)}>{order.status === "Received" || order.isPostedAmounts ? "View" : "Open"}</Button></td>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -542,10 +548,10 @@ export default function WarehouseReceivingModule({ mode = "queue", purchaseOrder
                         )}
 
                         <div className="border-t pt-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
-                            {isReceived || !hasRemainingQuantity ? (
+                            {isReceived ? (
                                 <span className="text-xs font-medium text-emerald-700">Warehouse receiving is complete for this PO.</span>
                             ) : !isStarted ? (
-                                <Button onClick={() => void start()} disabled={actionBusy || !hasRemainingQuantity} title={!hasRemainingQuantity ? "No remaining quantity is available for another warehouse receipt." : undefined}>
+                                <Button onClick={() => void start()} disabled={actionBusy}>
                                     {submitting === "start" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                                     <PackageCheck className="mr-2 h-4 w-4" /> {selectedOrder.receiptHistory.length > 0 ? "Start Next Warehouse Receipt" : "Start Warehouse Receiving"}
                                 </Button>
@@ -577,6 +583,9 @@ export default function WarehouseReceivingModule({ mode = "queue", purchaseOrder
                     selectedOrder={selectedOrder}
                     selectedLines={selectedLines}
                     quantities={quantities}
+                    addedLines={addedLines}
+                    supplierProducts={supplierProducts}
+                    supplierProductsLoading={supplierProductsLoading}
                     receiptNumber={receiptNumber}
                     supplierDocumentTypeId={supplierDocumentTypeId}
                     receiptDate={receiptDate}
@@ -586,6 +595,9 @@ export default function WarehouseReceivingModule({ mode = "queue", purchaseOrder
                     submitting={submitting}
                     printing={printing}
                     updateQuantity={updateQuantity}
+                    addUnlistedProduct={addUnlistedProduct}
+                    updateUnlistedRowQuantity={updateUnlistedRowQuantity}
+                    removeUnlistedRow={removeUnlistedRow}
                     setReceiptNumber={setReceiptNumber}
                     setSupplierDocumentTypeId={setSupplierDocumentTypeId}
                     setReceiptDate={setReceiptDate}

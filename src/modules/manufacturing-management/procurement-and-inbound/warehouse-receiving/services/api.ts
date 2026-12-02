@@ -1,4 +1,5 @@
 import type {
+    WarehouseCatalogProductOption,
     WarehouseReceivingCommand,
     WarehouseReceivingOrder,
     WarehouseReceivingQueueResponse
@@ -40,6 +41,19 @@ export function fetchWarehouseReceivingQueue(
 
 export function fetchWarehouseReceivingOrder(purchaseOrderId: number, signal?: AbortSignal) {
     return request<WarehouseReceivingOrder>(`${API_URL}?purchaseOrderId=${encodeURIComponent(String(purchaseOrderId))}`, { signal });
+}
+
+export function fetchWarehouseSupplierProducts(
+    options: { supplierId: number | null; currencyCode: string; exchangeRate: number; search?: string },
+    signal?: AbortSignal
+): Promise<WarehouseCatalogProductOption[]> {
+    const params = new URLSearchParams({
+        currencyCode: options.currencyCode || "PHP",
+        exchangeRate: String(options.exchangeRate || 1)
+    });
+    if (options.supplierId) params.set("supplierId", String(options.supplierId));
+    if (options.search?.trim()) params.set("search", options.search.trim());
+    return request<WarehouseCatalogProductOption[]>(`${API_URL}/products?${params.toString()}`, { signal });
 }
 
 export function postWarehouseReceiving(command: WarehouseReceivingCommand) {

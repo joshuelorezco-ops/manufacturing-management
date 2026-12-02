@@ -28,7 +28,38 @@ export interface WarehouseReceivingLine {
     remainingQuantity: number;
     allowableQuantity: number;
     unitPrice: number;
+    unitPriceForeign?: number;
     totalAmount: number;
+    isUnlisted?: boolean;
+}
+
+export interface WarehouseCatalogProductOption {
+    productId: number;
+    parentId: number | null;
+    productName: string;
+    productCode: string;
+    productType: number | null;
+    productTypeName: string;
+    uomId: number | null;
+    uomName: string;
+    uomShortcut: string;
+    unitPricePhp: number;
+    unitPriceForeign: number;
+    currencyCode: string;
+    exchangeRate: number;
+}
+
+export interface UnlistedProductDraft {
+    tempId: string;
+    productId: number;
+    productName: string;
+    productCode: string;
+    productTypeName: string;
+    uomName: string;
+    uomShortcut: string;
+    unitPricePhp: number;
+    unitPriceForeign: number;
+    quantity: string;
 }
 
 export interface WarehouseReceivingDraft {
@@ -50,6 +81,8 @@ export interface WarehouseReceivingReceiptHistoryLine {
     productName: string;
     productCode: string;
     receivedQuantity: number;
+    isUnlisted?: boolean;
+    isOverReceived?: boolean;
 }
 
 export interface WarehouseReceivingReceiptHistory {
@@ -76,8 +109,10 @@ export interface WarehouseReceivingOrder {
     supplierId: number | null;
     status: WarehouseReceivingStatus;
     inventoryStatus: number;
+    isPostedAmounts?: boolean;
     workflowRevision: number;
     currencyCode: string;
+    exchangeRate?: number;
     totalAmount: number;
     totalPhpAmount: number;
     totalForeignAmount: number | null;
@@ -112,8 +147,9 @@ export interface WarehouseReceivingCommand {
     receiptDate?: string;
     branchId?: number;
     lines?: Array<{
-        lineId: number;
+        lineId: number | null;
         productId: number;
         receivedQuantity: number;
+        isUnlisted?: boolean;
     }>;
 }

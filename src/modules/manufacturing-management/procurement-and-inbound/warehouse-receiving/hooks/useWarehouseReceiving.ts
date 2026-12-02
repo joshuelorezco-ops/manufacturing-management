@@ -6,9 +6,12 @@ import {
     downloadWarehouseReceivingSummary,
     fetchWarehouseReceivingOrder,
     fetchWarehouseReceivingQueue,
+    fetchWarehouseSupplierProducts,
     postWarehouseReceiving
 } from "../services/api";
 import type {
+    UnlistedProductDraft,
+    WarehouseCatalogProductOption,
     WarehouseReceiptType,
     WarehouseReceiptTypeOption,
     WarehouseReceivingCommand,
@@ -36,6 +39,9 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
     const [orders, setOrders] = useState<WarehouseReceivingOrder[]>([]);
     const [selectedOrder, setSelectedOrder] = useState<WarehouseReceivingOrder | null>(null);
     const [quantities, setQuantities] = useState<Record<number, string>>({});
+    const [addedLines, setAddedLines] = useState<UnlistedProductDraft[]>([]);
+    const [supplierProducts, setSupplierProducts] = useState<WarehouseCatalogProductOption[]>([]);
+    const [supplierProductsLoading, setSupplierProductsLoading] = useState(false);
     const [receiptNumber, setReceiptNumber] = useState("");
     const [supplierDocumentTypeId, setSupplierDocumentTypeId] = useState<number | null>(null);
     const [receiptDate, setReceiptDate] = useState(today);
@@ -109,6 +115,7 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
             const detail = await fetchWarehouseReceivingOrder(orderId, controller.signal);
             if (controller.signal.aborted) return;
             setSelectedOrder(detail);
+            setAddedLines([]);
             const receipt = detail.draft;
             setReceiptNumber(receipt?.receiptNumber || "");
             setReceiptDate(receipt?.receiptDate || today());
@@ -132,15 +139,82 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
         return () => detailController.current?.abort();
     }, [isDetailMode, loadOrder, purchaseOrderId]);
 
+    useEffect(() => {
+        if (!selectedOrder || selectedOrder.inventoryStatus === 6 || selectedOrder.status === "Received" || selectedOrder.isPostedAmounts) {
+            setSupplierProducts([]);
+            return;
+        }
+        const controller = new AbortController();
+        setSupplierProductsLoading(true);
+        void fetchWarehouseSupplierProducts({
+            supplierId: selectedOrder.supplierId,
+            currencyCode: selectedOrder.currencyCode || "PHP",
+            exchangeRate: selectedOrder.exchangeRate || 1
+        }, controller.signal)
+            .then(items => {
+                if (!controller.signal.aborted) setSupplierProducts(items);
+            })
+            .catch(() => {
+                if (!controller.signal.aborted) setSupplierProducts([]);
+            })
+            .finally(() => {
+                if (!controller.signal.aborted) setSupplierProductsLoading(false);
+            });
+        return () => controller.abort();
+    }, [selectedOrder]);
+
     const updateQuantity = useCallback((lineId: number, value: string) => {
         setQuantities(previous => ({ ...previous, [lineId]: value }));
     }, []);
 
-    const commandLines = useMemo(() => selectedOrder?.lines.map(line => ({
-        lineId: line.lineId,
-        productId: line.productId,
-        receivedQuantity: Math.max(0, Number(quantities[line.lineId] || 0))
-    })) || [], [quantities, selectedOrder]);
+    const addUnlistedProduct = useCallback((product: WarehouseCatalogProductOption, quantity: string) => {
+        setAddedLines(previous => {
+            if (previous.some(row => row.productId === product.productId)) return previous;
+            return [
+                ...previous,
+                {
+                    tempId: randomKey(),
+                    productId: product.productId,
+                    productName: product.productName,
+                    productCode: product.productCode,
+                    productTypeName: product.productTypeName,
+                    uomName: product.uomName,
+                    uomShortcut: product.uomShortcut,
+                    unitPricePhp: product.unitPricePhp,
+                    unitPriceForeign: product.unitPriceForeign,
+                    quantity
+                }
+            ];
+        });
+    }, []);
+
+    const updateUnlistedRowQuantity = useCallback((tempId: string, value: string) => {
+        setAddedLines(previous => previous.map(row => (
+            row.tempId === tempId ? { ...row, quantity: value } : row
+        )));
+    }, []);
+
+    const removeUnlistedRow = useCallback((tempId: string) => {
+        setAddedLines(previous => previous.filter(row => row.tempId !== tempId));
+    }, []);
+
+    const commandLines = useMemo(() => {
+        const existing = selectedOrder?.lines.map(line => ({
+            lineId: line.lineId as number | null,
+            productId: line.productId,
+            receivedQuantity: Math.max(0, Number(quantities[line.lineId] || 0)),
+            isUnlisted: false
+        })) || [];
+        const unlisted = addedLines
+            .filter(row => row.productId !== null && Math.max(0, Number(row.quantity || 0)) > 0)
+            .map(row => ({
+                lineId: null,
+                productId: row.productId as number,
+                receivedQuantity: Math.max(0, Number(row.quantity || 0)),
+                isUnlisted: true
+            }));
+        return [...existing, ...unlisted];
+    }, [addedLines, quantities, selectedOrder]);
 
     const isPartialReceipt = useMemo(() => {
         if (!selectedOrder) return false;
@@ -181,6 +255,7 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
             if (action === "submit_to_qa") {
                 toast.success(`${result.poNumber} was sent to QA Receiving.`);
                 setSelectedOrder(result);
+                setAddedLines([]);
                 setQuantities(Object.fromEntries(result.lines.map(line => [line.lineId, ""])));
                 setReceiptNumber("");
                 setSupplierDocumentTypeId(null);
@@ -202,6 +277,7 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
                 }
             } else {
                 setSelectedOrder(result);
+                setAddedLines([]);
                 setQuantities(Object.fromEntries(result.lines.map(line => [line.lineId, String(line.currentReceivedQuantity || "")])));
                 setReceiptNumber(result.draft?.receiptNumber || receiptNumber);
                 setSupplierDocumentTypeId(result.draft?.supplierDocumentTypeId ?? supplierDocumentTypeId);
@@ -248,6 +324,9 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
         selectedOrder,
         selectedLines,
         quantities,
+        addedLines,
+        supplierProducts,
+        supplierProductsLoading,
         receiptNumber,
         supplierDocumentTypeId,
         receiptDate,
@@ -282,6 +361,9 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
         },
         selectOrder,
         updateQuantity,
+        addUnlistedProduct,
+        updateUnlistedRowQuantity,
+        removeUnlistedRow,
         setReceiptNumber,
         setSupplierDocumentTypeId,
         setReceiptDate,
@@ -293,6 +375,8 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
         clearSelection: () => {
             detailController.current?.abort();
             setSelectedOrder(null);
+            setAddedLines([]);
+            setSupplierProducts([]);
             setSupplierDocumentTypeId(null);
             setDetailError(null);
         }
