@@ -141,7 +141,6 @@ export default function WarehouseReceivingModule({ mode = "queue", purchaseOrder
     const isStarted = selectedOrder?.status === "Warehouse Receiving";
     const isPendingQa = selectedOrder?.status === "QA Receiving";
     const isReceived = selectedOrder?.status === "Received" || selectedOrder?.inventoryStatus === 6 || Boolean(selectedOrder?.isPostedAmounts);
-    const hasRemainingQuantity = selectedLines.some(line => line.remainingQuantity > 1e-9);
     const actionBusy = submitting !== null || printing;
     const totalEntered = selectedLines.reduce((sum, line) => sum + Math.max(0, Number(quantities[line.lineId] || 0)), 0);
     const overReceivingLines = selectedLines.filter(line => isReceiptQuantityOverRemaining(Math.max(0, Number(quantities[line.lineId] || 0)), line.allowableQuantity));
