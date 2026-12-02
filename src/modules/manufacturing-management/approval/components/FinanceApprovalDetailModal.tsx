@@ -54,162 +54,6 @@ function statusForApprovalStage(status: string) {
     return status === "Requested" ? "For Approval" : status;
 }
 
-interface FinanceDecisionControlsProps {
-    stage: PurchaseOrderDecisionStage;
-    shipment: IncomingShipment;
-    supplierName: string;
-    branchName?: string | null;
-    detail: PurchaseOrderApprovalDetail;
-    approve: (id: number) => Promise<void>;
-    requestRevision: (id: number, remarks: string) => Promise<void>;
-    cancel: (id: number, remarks: string) => Promise<void>;
-    onReload: () => Promise<void>;
-    onClose?: () => void;
-}
-
-function FinanceDecisionControls({
-    stage,
-    shipment,
-    supplierName,
-    branchName = null,
-    detail,
-    approve,
-    requestRevision,
-    cancel,
-    onReload,
-    onClose
-}: FinanceDecisionControlsProps) {
-    const [remarks, setRemarks] = React.useState("");
-    const [submitting, setSubmitting] = React.useState<"approve" | "revision" | "cancel" | null>(null);
-    const [remarksError, setRemarksError] = React.useState<string | null>(null);
-    const [isCancelDialogOpen, setIsCancelDialogOpen] = React.useState(false);
-    const remarksRef = React.useRef<HTMLTextAreaElement | null>(null);
-    const actionable = detail.stage === stage;
-
-    if (!actionable) return null;
-
-    const handleActionError = async (error: unknown) => {
-        const message = (error as Error).message || "Finance approval action failed.";
-        toast.error(message);
-        if (/changed|reload|pending approval/i.test(message)) await onReload();
-    };
-
-    const flagRemarksError = (message: string) => {
-        setRemarksError(message);
-        toast.error(message);
-        window.requestAnimationFrame(() => {
-            remarksRef.current?.focus();
-            remarksRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-        });
-    };
-
-    const handleApprove = async () => {
-        try {
-            setSubmitting("approve");
-            await approve(shipment.shipment_id);
-            toast.success("Finance approval completed. The purchase order is now available in Warehouse Receiving.");
-            onClose?.();
-        } catch (error) {
-            await handleActionError(error);
-        } finally {
-            setSubmitting(null);
-        }
-    };
-
-    const handleRevision = async () => {
-        if (!remarks.trim()) {
-            flagRemarksError("Enter a reason for revision.");
-            return;
-        }
-        try {
-            setSubmitting("revision");
-            await requestRevision(shipment.shipment_id, remarks.trim());
-            toast.success("Purchase order sent for revision.");
-            onClose?.();
-        } catch (error) {
-            const message = (error as Error).message || "";
-            if (/remark|reason/i.test(message)) flagRemarksError(message);
-            else await handleActionError(error);
-        } finally {
-            setSubmitting(null);
-        }
-    };
-
-    const openCancelDialog = () => {
-        if (!remarks.trim()) {
-            flagRemarksError("Enter a cancellation reason.");
-            return;
-        }
-        setIsCancelDialogOpen(true);
-    };
-
-    const handleCancelConfirm = async (reason: string) => {
-        try {
-            setSubmitting("cancel");
-            await cancel(shipment.shipment_id, reason);
-            toast.success("Purchase order cancelled by Finance.");
-            setIsCancelDialogOpen(false);
-            onClose?.();
-            return true;
-        } catch (error) {
-            await handleActionError(error);
-            return false;
-        } finally {
-            setSubmitting(null);
-        }
-    };
-
-    return (
-        <div className="space-y-3 border-y py-4">
-            <label className="block">
-                <span className="mb-1.5 block text-[10px] font-semibold uppercase text-muted-foreground">Decision remarks</span>
-                <textarea
-                    ref={remarksRef}
-                    value={remarks}
-                    onChange={event => {
-                        setRemarks(event.target.value);
-                        if (remarksError) setRemarksError(null);
-                    }}
-                    maxLength={1000}
-                    placeholder="Required when sending for revision or cancelling"
-                    aria-invalid={Boolean(remarksError)}
-                    className={`min-h-20 w-full resize-y rounded-md border bg-background p-3 text-xs outline-none focus:ring-2 ${remarksError ? "border-destructive focus:ring-destructive" : "focus:ring-ring"}`}
-                />
-                {remarksError && (
-                    <p className="mt-1.5 text-[11px] font-semibold text-destructive" role="alert">{remarksError}</p>
-                )}
-            </label>
-            <div className="flex flex-col justify-end gap-2 sm:flex-row sm:flex-wrap">
-                <button type="button" onClick={openCancelDialog} disabled={submitting !== null} className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md bg-zinc-700 px-3 text-xs font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50">
-                    {submitting === "cancel" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />} Cancel PO
-                </button>
-                <button type="button" onClick={handleRevision} disabled={submitting !== null} className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md bg-orange-600 px-3 text-xs font-semibold text-white hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50">
-                    {submitting === "revision" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />} Revision
-                </button>
-                <button type="button" onClick={handleApprove} disabled={submitting !== null} className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">
-                    {submitting === "approve" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Approve PO
-                </button>
-            </div>
-
-            <CancelPurchaseOrderDialog
-                open={isCancelDialogOpen}
-                onOpenChange={(open) => {
-                    if (submitting === null) setIsCancelDialogOpen(open);
-                }}
-                purchaseOrderNo={shipment.purchase_order_no || shipment.reference_number || `#${shipment.shipment_id}`}
-                supplierName={supplierName}
-                branchName={branchName}
-                totalLabel={money(detail.order.total_amount)}
-                stageLabel={stage}
-                reasonMode="summary"
-                reasonText={remarks.trim()}
-                loading={submitting === "cancel"}
-                onConfirm={handleCancelConfirm}
-            />
-        </div>
-    );
-}
-
 export interface FinanceApprovalDetailModalProps {
     isOpen: boolean;
     onClose: () => void;
@@ -242,6 +86,20 @@ export default function FinanceApprovalDetailModal({
     cancel
 }: FinanceApprovalDetailModalProps) {
     const [printLoading, setPrintLoading] = React.useState(false);
+    const [remarks, setRemarks] = React.useState("");
+    const [submitting, setSubmitting] = React.useState<"approve" | "revision" | "cancel" | null>(null);
+    const [remarksError, setRemarksError] = React.useState<string | null>(null);
+    const [isCancelDialogOpen, setIsCancelDialogOpen] = React.useState(false);
+    const remarksRef = React.useRef<HTMLTextAreaElement | null>(null);
+
+    const decisionKey = `${shipment?.shipment_id ?? ""}-${approvalDetail?.order.workflow_revision ?? 0}-${approvalDetail?.stage ?? ""}`;
+
+    React.useEffect(() => {
+        setRemarks("");
+        setRemarksError(null);
+        setIsCancelDialogOpen(false);
+        setSubmitting(null);
+    }, [decisionKey, isOpen]);
 
     const financeFeedback = useMemo(
         () => approvalDetail?.history
@@ -256,6 +114,83 @@ export default function FinanceApprovalDetailModal({
     );
 
     if (!isOpen) return null;
+
+    const isReady = !loading && !error && Boolean(shipment) && Boolean(approvalDetail);
+    const isActionable = isReady && approvalDetail?.stage === stage;
+
+    const handleActionError = async (err: unknown) => {
+        const message = (err as Error).message || "Finance approval action failed.";
+        toast.error(message);
+        if (/changed|reload|pending approval/i.test(message)) await onRetry();
+    };
+
+    const flagRemarksError = (message: string) => {
+        setRemarksError(message);
+        toast.error(message);
+        window.requestAnimationFrame(() => {
+            remarksRef.current?.focus();
+            remarksRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+    };
+
+    const handleApprove = async () => {
+        if (!shipment) return;
+        try {
+            setSubmitting("approve");
+            await approve(shipment.shipment_id);
+            onClose();
+            toast.success("Finance approval completed. The purchase order is now available in Warehouse Receiving.");
+        } catch (err) {
+            await handleActionError(err);
+        } finally {
+            setSubmitting(null);
+        }
+    };
+
+    const handleRevision = async () => {
+        if (!shipment) return;
+        if (!remarks.trim()) {
+            flagRemarksError("Enter a reason for revision.");
+            return;
+        }
+        try {
+            setSubmitting("revision");
+            await requestRevision(shipment.shipment_id, remarks.trim());
+            onClose();
+            toast.success("Purchase order sent for revision.");
+        } catch (err) {
+            const message = (err as Error).message || "";
+            if (/remark|reason/i.test(message)) flagRemarksError(message);
+            else await handleActionError(err);
+        } finally {
+            setSubmitting(null);
+        }
+    };
+
+    const openCancelDialog = () => {
+        if (!remarks.trim()) {
+            flagRemarksError("Enter a cancellation reason.");
+            return;
+        }
+        setIsCancelDialogOpen(true);
+    };
+
+    const handleCancelConfirm = async (reason: string) => {
+        if (!shipment) return false;
+        try {
+            setSubmitting("cancel");
+            await cancel(shipment.shipment_id, reason);
+            setIsCancelDialogOpen(false);
+            onClose();
+            toast.success("Purchase order cancelled by Finance.");
+            return true;
+        } catch (err) {
+            await handleActionError(err);
+            return false;
+        } finally {
+            setSubmitting(null);
+        }
+    };
 
     const handlePrintFinanceDecision = async () => {
         if (!shipment || !approvalDetail) return;
@@ -405,61 +340,6 @@ export default function FinanceApprovalDetailModal({
                                 </div>
                             )}
 
-                            <div className="grid gap-3 lg:grid-cols-2">
-                                <div className="rounded-md border border-blue-200 bg-blue-50/50 p-3">
-                                    <div className="text-[10px] font-semibold uppercase text-blue-700">PO Remarks</div>
-                                    <p className="mt-1 whitespace-pre-wrap break-words text-xs text-foreground">
-                                        {approvalDetail.order.remark || "No purchase notes or special terms entered."}
-                                    </p>
-                                </div>
-                                {financeFeedback.length > 0 && (
-                                    <div className="rounded-md border border-amber-200 bg-amber-50/50 p-3">
-                                        <div className="text-[10px] font-semibold uppercase text-amber-700">Finance Feedback</div>
-                                        <div className="mt-2 space-y-2">
-                                            {financeFeedback.map(entry => (
-                                                <div key={entry.history_id} className="border-t border-amber-200/70 pt-2 first:border-t-0 first:pt-0">
-                                                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold text-amber-800">
-                                                        <span className="break-words">{entry.action} · {entry.actor_name}</span>
-                                                        <span className="shrink-0">{formatPhtDateTime(entry.created_at)}</span>
-                                                    </div>
-                                                    <p className="mt-1 whitespace-pre-wrap break-words text-xs text-foreground">{entry.remarks}</p>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-
-                            {stage === "Finance" && (
-                                <div className="rounded-md border bg-muted/20 p-3">
-                                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                                        <div>
-                                            <div className="text-[10px] font-semibold uppercase text-muted-foreground">Matched rule</div>
-                                            <div className="mt-1 break-words text-xs font-bold">{approvalDetail.matchedRule.ruleName}</div>
-                                        </div>
-                                        <span className="w-fit rounded border border-blue-300 bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-700">Finance approval</span>
-                                    </div>
-                                    <div className="mt-2 break-words text-[11px] text-muted-foreground">
-                                        Categories: {approvalDetail.categoryIds.length ? approvalDetail.categoryIds.join(", ") : "Uncategorized"} | Self-approval: Permitted
-                                    </div>
-                                </div>
-                            )}
-
-                            <FinanceDecisionControls
-                                key={`${shipment.shipment_id}-${approvalDetail.order.workflow_revision || 0}-${approvalDetail.stage}`}
-                                stage={stage}
-                                shipment={shipment}
-                                supplierName={supplierName}
-                                detail={approvalDetail}
-                                approve={approve}
-                                requestRevision={requestRevision}
-                                cancel={cancel}
-                                onReload={async () => {
-                                    await onRetry();
-                                }}
-                                onClose={onClose}
-                            />
-
                             <div>
                                 <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold"><FileCheck2 className="h-4 w-4 text-primary" /> Purchase-order lines</h3>
                                 <div className="overflow-x-auto rounded-md border">
@@ -508,9 +388,105 @@ export default function FinanceApprovalDetailModal({
                             </div>
 
                             {stage === "Finance" && <RevisionSnapshotComparison detail={approvalDetail} selectedShipment={shipment} currentLines={shipmentLines} />}
+
+                            <div className="grid gap-3 lg:grid-cols-2">
+                                <div className="rounded-md border border-blue-200 bg-blue-50/50 p-3">
+                                    <div className="text-[10px] font-semibold uppercase text-blue-700">PO Remarks</div>
+                                    <p className="mt-1 whitespace-pre-wrap break-words text-xs text-foreground">
+                                        {approvalDetail.order.remark || "No purchase notes or special terms entered."}
+                                    </p>
+                                </div>
+                                {financeFeedback.length > 0 && (
+                                    <div className="rounded-md border border-amber-200 bg-amber-50/50 p-3">
+                                        <div className="text-[10px] font-semibold uppercase text-amber-700">Finance Feedback</div>
+                                        <div className="mt-2 space-y-2">
+                                            {financeFeedback.map(entry => (
+                                                <div key={entry.history_id} className="border-t border-amber-200/70 pt-2 first:border-t-0 first:pt-0">
+                                                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold text-amber-800">
+                                                        <span className="break-words">{entry.action} · {entry.actor_name}</span>
+                                                        <span className="shrink-0">{formatPhtDateTime(entry.created_at)}</span>
+                                                    </div>
+                                                    <p className="mt-1 whitespace-pre-wrap break-words text-xs text-foreground">{entry.remarks}</p>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+
+                            {stage === "Finance" && (
+                                <div className="rounded-md border bg-muted/20 p-3">
+                                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                        <div>
+                                            <div className="text-[10px] font-semibold uppercase text-muted-foreground">Matched rule</div>
+                                            <div className="mt-1 break-words text-xs font-bold">{approvalDetail.matchedRule.ruleName}</div>
+                                        </div>
+                                        <span className="w-fit rounded border border-blue-300 bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-700">Finance approval</span>
+                                    </div>
+                                    <div className="mt-2 break-words text-[11px] text-muted-foreground">
+                                        Categories: {approvalDetail.categoryIds.length ? approvalDetail.categoryIds.join(", ") : "Uncategorized"} | Self-approval: Permitted
+                                    </div>
+                                </div>
+                            )}
+
+                            {isActionable && (
+                                <div className="border-t pt-4">
+                                    <label className="block">
+                                        <span className="mb-1.5 block text-[10px] font-semibold uppercase text-muted-foreground">Decision remarks</span>
+                                        <textarea
+                                            ref={remarksRef}
+                                            value={remarks}
+                                            onChange={event => {
+                                                setRemarks(event.target.value);
+                                                if (remarksError) setRemarksError(null);
+                                            }}
+                                            maxLength={1000}
+                                            placeholder="Required when sending for revision or cancelling"
+                                            aria-invalid={Boolean(remarksError)}
+                                            className={`min-h-20 w-full resize-y rounded-md border bg-background p-3 text-xs outline-none focus:ring-2 ${remarksError ? "border-destructive focus:ring-destructive" : "focus:ring-ring"}`}
+                                        />
+                                        {remarksError && (
+                                            <p className="mt-1.5 text-[11px] font-semibold text-destructive" role="alert">{remarksError}</p>
+                                        )}
+                                    </label>
+                                </div>
+                            )}
                         </div>
                     )}
                 </div>
+
+                {/* Footer-anchored decision actions */}
+                {isActionable && shipment && approvalDetail && (
+                    <div className="shrink-0 border-t bg-muted/30 px-5 py-3.5">
+                        <div className="flex flex-col justify-end gap-2 sm:flex-row sm:flex-wrap">
+                            <button type="button" onClick={openCancelDialog} disabled={submitting !== null} className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md bg-zinc-700 px-3 text-xs font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50">
+                                {submitting === "cancel" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />} Cancel PO
+                            </button>
+                            <button type="button" onClick={handleRevision} disabled={submitting !== null} className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md bg-orange-600 px-3 text-xs font-semibold text-white hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50">
+                                {submitting === "revision" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />} Revision
+                            </button>
+                            <button type="button" onClick={handleApprove} disabled={submitting !== null} className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">
+                                {submitting === "approve" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Approve PO
+                            </button>
+                        </div>
+
+                        <CancelPurchaseOrderDialog
+                            open={isCancelDialogOpen}
+                            onOpenChange={(open) => {
+                                if (submitting === null) setIsCancelDialogOpen(open);
+                            }}
+                            purchaseOrderNo={shipment.purchase_order_no || shipment.reference_number || `#${shipment.shipment_id}`}
+                            supplierName={supplierName}
+                            branchName={null}
+                            totalLabel={money(approvalDetail.order.total_amount)}
+                            stageLabel={stage}
+                            reasonMode="summary"
+                            reasonText={remarks.trim()}
+                            loading={submitting === "cancel"}
+                            onConfirm={handleCancelConfirm}
+                        />
+                    </div>
+                )}
             </div>
         </div>
     );

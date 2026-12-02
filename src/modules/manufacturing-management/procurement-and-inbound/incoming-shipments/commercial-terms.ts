@@ -100,3 +100,121 @@ export function defaultPurchaseOrderPaymentModeId(paymentModes: PurchaseOrderPay
         });
     return activeModes[0]?.id ?? null;
 }
+
+export type PaymentTermCategory = "cod" | "credit" | "advance" | "other";
+
+export function classifyPaymentTermCategory(term: PaymentTerm | null | undefined): PaymentTermCategory {
+    if (!term) return "other";
+
+    const name = normalizeTerm(term.payment_name);
+
+    if (
+        name.includes("advance") ||
+        name.includes("prepay") ||
+        name.includes("prepaid") ||
+        name.includes("downpayment") ||
+        name.includes("down payment") ||
+        name === "cia" ||
+        name.includes("cash in advance")
+    ) {
+        return "advance";
+    }
+
+    if (
+        name.includes("cash on delivery") ||
+        name === "cod" ||
+        /\bcod\b/.test(name) ||
+        name.includes("upon delivery") ||
+        name.includes("on delivery")
+    ) {
+        return "cod";
+    }
+
+    if (hasNumericPaymentDays(term)) {
+        const days = Number(term.payment_days);
+        if (days > 0) return "credit";
+        if (days === 0) return "cod";
+    }
+
+    if (
+        /\bnet\s*\d+\b/.test(name) ||
+        /\b\d+\s*days?\b/.test(name) ||
+        name.includes("credit") ||
+        name.includes("due date")
+    ) {
+        return "credit";
+    }
+
+    return "other";
+}
+
+type PaymentArrangementOption = {
+    id: number;
+    payment_type_name?: string;
+    payment_name?: string;
+    name?: string;
+};
+
+function getArrangementLabel(option: PaymentArrangementOption): string {
+    return normalizeTerm(option.payment_type_name || option.payment_name || option.name);
+}
+
+function isAdvanceArrangement(label: string): boolean {
+    return (
+        label.includes("advance") ||
+        label.includes("prepay") ||
+        label.includes("prepaid") ||
+        label.includes("downpayment") ||
+        label.includes("down payment")
+    );
+}
+
+function isCodArrangement(label: string): boolean {
+    return (
+        label.includes("cash on delivery") ||
+        label === "cod" ||
+        /\bcod\b/.test(label) ||
+        label.includes("upon delivery") ||
+        label.includes("on delivery") ||
+        label.includes("upon receipt")
+    );
+}
+
+function isCreditOnlyArrangement(label: string): boolean {
+    return (
+        label.includes("installment") ||
+        label.includes("milestone") ||
+        label.includes("due date") ||
+        label.includes("credit") ||
+        /\bnet\s*\d+\b/.test(label)
+    );
+}
+
+export function filterPaymentArrangementsForTerm<T extends PaymentArrangementOption>(
+    paymentTypes: T[],
+    selectedTerm: PaymentTerm | null | undefined
+): T[] {
+    if (!Array.isArray(paymentTypes) || paymentTypes.length === 0) return [];
+    const category = classifyPaymentTermCategory(selectedTerm);
+    if (category === "other") return paymentTypes;
+
+    let filtered: T[];
+    if (category === "cod") {
+        // Post-delivery / upon-receipt options; exclude advance/prepayment and credit-only (e.g. Installment)
+        filtered = paymentTypes.filter(option => {
+            const label = getArrangementLabel(option);
+            return !isAdvanceArrangement(label) && !isCreditOnlyArrangement(label);
+        });
+    } else if (category === "credit") {
+        // Credit-based options; exclude advance/prepayment and COD
+        filtered = paymentTypes.filter(option => {
+            const label = getArrangementLabel(option);
+            return !isAdvanceArrangement(label) && !isCodArrangement(label);
+        });
+    } else {
+        // Advance / prepayment terms: restrict to advance/downpayment options
+        filtered = paymentTypes.filter(option => isAdvanceArrangement(getArrangementLabel(option)));
+    }
+
+    return filtered.length > 0 ? filtered : paymentTypes;
+}

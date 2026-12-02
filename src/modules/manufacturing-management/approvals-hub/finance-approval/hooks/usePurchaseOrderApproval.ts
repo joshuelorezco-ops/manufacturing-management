@@ -123,8 +123,9 @@ export function usePurchaseOrderApproval(
             await loadDetail();
             return;
         }
-        setSelectedShipment(null);
-        await load();
+        // In queue mode, refresh the queue in the background so the modal can close
+        // cleanly without flashing a null-shipment error state while reloading.
+        void load();
     };
 
     const approve = async (id: number) => {
