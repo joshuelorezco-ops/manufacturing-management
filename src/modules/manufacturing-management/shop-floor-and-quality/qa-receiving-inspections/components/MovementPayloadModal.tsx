@@ -67,7 +67,11 @@ export default function MovementPayloadModal({
     const [attachments, setAttachments] = React.useState<QaReceivingAttachmentRecord[]>([]);
     const [attachmentsLoading, setAttachmentsLoading] = React.useState(false);
 
-    const resolvedPurchaseOrderId = purchaseOrderId || lineItems[0]?.shipment_id || null;
+    const rawShipmentId = purchaseOrderId ?? lineItems[0]?.shipment_id;
+    const parsedPurchaseOrderId = Number(rawShipmentId);
+    const resolvedPurchaseOrderId = Number.isSafeInteger(parsedPurchaseOrderId) && parsedPurchaseOrderId > 0
+        ? parsedPurchaseOrderId
+        : null;
 
     React.useEffect(() => {
         if (open) {
