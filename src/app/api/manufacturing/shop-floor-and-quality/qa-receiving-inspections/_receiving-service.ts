@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { DIRECTUS_URL, headers, procurementDirectusFetch } from "@/app/api/manufacturing/procurement/_directus";
 import { evaluateShelfLife, INVENTORY_STATUS, LEGACY_FOR_PICKUP_STATUS_ID, PAYMENT_STATUS, paymentStatusAllowsReceivingHandoff } from "@/app/api/manufacturing/procurement/_domain";
+import { hasPendingAwaitingQaReceipts } from "./_pending-qa-receipts";
 import { forceReceivedIntakeMessage } from "./_force-received";
 import { receivingSubmissionSchema } from "@/app/api/manufacturing/procurement/_schemas";
 import {
@@ -637,10 +638,13 @@ export async function handleQaReceivingPost(request: Request, options: Receiving
             }
         }
         const receivableStatuses: number[] = [INVENTORY_STATUS.QA_RECEIVING, LEGACY_FOR_PICKUP_STATUS_ID, INVENTORY_STATUS.PARTIALLY_RECEIVED];
+        const isConcurrentWarehouseWithPendingQa =
+            Number(shipment.inventory_status) === INVENTORY_STATUS.WAREHOUSE_RECEIVING
+            && await hasPendingAwaitingQaReceipts(shipmentId);
         if (existingReceipts.length > 0) {
             throw new ReceivingError("This purchase order has a partial previous receiving attempt and requires reconciliation.", 409);
         }
-        if (!replacementDispositionId && !receivableStatuses.includes(Number(shipment.inventory_status))) {
+        if (!replacementDispositionId && !receivableStatuses.includes(Number(shipment.inventory_status)) && !isConcurrentWarehouseWithPendingQa) {
             throw new ReceivingError("The purchase order must be in QA Receiving before it can be received.", 409);
         }
 
@@ -703,7 +707,7 @@ export async function handleQaReceivingPost(request: Request, options: Receiving
                 rejectedQuantity: rejected
             });
             if (quantityError) throw new ReceivingError(`${quantityError} Product ${productId}.`, 400);
-            if (!Number.isFinite(ordered) || ordered <= 0) {
+            if (!Number.isFinite(ordered) || ordered < 0) {
                 throw new ReceivingError(`Invalid ordered quantity for product ${productId}.`, 400);
             }
             if (overDelivery.isOverReceived && !processOverDelivery && !replacementDispositionId) {
@@ -1394,11 +1398,16 @@ export async function handleQaReceivingPost(request: Request, options: Receiving
                 receiver_id: options.actorUserId
             };
             if (!replacementDispositionId) {
-                const nextInventoryStatus = receivingStatus.status === "Partially Received"
-                    ? INVENTORY_STATUS.PARTIALLY_RECEIVED
-                    : receivingStatus.status === "Rejected"
-                        ? INVENTORY_STATUS.REJECTED
-                        : INVENTORY_STATUS.RECEIVED;
+                const preserveWarehouseDraftStatus =
+                    Number(shipment.inventory_status) === INVENTORY_STATUS.WAREHOUSE_RECEIVING
+                    && receivingStatus.status === "Partially Received";
+                const nextInventoryStatus = preserveWarehouseDraftStatus
+                    ? INVENTORY_STATUS.WAREHOUSE_RECEIVING
+                    : receivingStatus.status === "Partially Received"
+                        ? INVENTORY_STATUS.PARTIALLY_RECEIVED
+                        : receivingStatus.status === "Rejected"
+                            ? INVENTORY_STATUS.REJECTED
+                            : INVENTORY_STATUS.RECEIVED;
                 const statusRes = await mutate("purchase_order", shipmentId, "PATCH", {
                     inventory_status: nextInventoryStatus,
                     ...(nextInventoryStatus === INVENTORY_STATUS.RECEIVED

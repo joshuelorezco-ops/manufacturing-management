@@ -6,6 +6,7 @@ import {
 } from "@/app/api/manufacturing/procurement-and-inbound/incoming-shipments/_auth";
 import { procurementDirectusFetch } from "@/app/api/manufacturing/procurement/_directus";
 import { INVENTORY_STATUS, LEGACY_FOR_PICKUP_STATUS_ID, PAYMENT_STATUS } from "@/app/api/manufacturing/procurement/_domain";
+import { hasPendingAwaitingQaReceipts } from "../_pending-qa-receipts";
 import { handleQaReceivingPost } from "../_receiving-service";
 import {
     RECEIVING_POSTING_ENABLED,
@@ -93,7 +94,15 @@ async function assertReceivingStatusOpen(shipmentId: number, replacementDisposit
     if (forceClosedMessage) throw new CommitError(409, forceClosedMessage);
     if (replacementDispositionId) return purchaseOrderBranchId;
     if (status === INVENTORY_STATUS.RECEIVED) return purchaseOrderBranchId;
-    if (status !== INVENTORY_STATUS.QA_RECEIVING && status !== LEGACY_FOR_PICKUP_STATUS_ID && status !== INVENTORY_STATUS.PARTIALLY_RECEIVED) {
+    const isConcurrentWarehouseWithPendingQa =
+        status === INVENTORY_STATUS.WAREHOUSE_RECEIVING
+        && await hasPendingAwaitingQaReceipts(shipmentId);
+    if (
+        status !== INVENTORY_STATUS.QA_RECEIVING
+        && status !== LEGACY_FOR_PICKUP_STATUS_ID
+        && status !== INVENTORY_STATUS.PARTIALLY_RECEIVED
+        && !isConcurrentWarehouseWithPendingQa
+    ) {
         throw new CommitError(409, "The purchase order must be in QA Receiving before it can be received.");
     }
     return purchaseOrderBranchId;
@@ -200,7 +209,8 @@ async function persistedResult(
     const status = Number(header.inventory_status);
     const receivingPosted = status === INVENTORY_STATUS.PARTIALLY_RECEIVED
         || status === INVENTORY_STATUS.RECEIVED
-        || status === INVENTORY_STATUS.REJECTED;
+        || status === INVENTORY_STATUS.REJECTED
+        || (status === INVENTORY_STATUS.WAREHOUSE_RECEIVING && receivingRows.length > 0);
     if (!receivingPosted) return null;
     if (status === INVENTORY_STATUS.RECEIVED && Number(header.payment_status) !== PAYMENT_STATUS.AWAITING_PAYMENT) {
         throw new CommitError(409, "The purchase order was received but payment status is not Awaiting Payment. Reconciliation is required.");

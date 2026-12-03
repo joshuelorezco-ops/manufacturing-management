@@ -41,6 +41,7 @@ export async function fetchActiveShipments(filters: {
     includeReceived?: boolean;
 } = {}, signal?: AbortSignal): Promise<Shipment[]> {
     const params = new URLSearchParams({
+        action: "queue",
         limit: "100",
         queue: "receiving",
         includeReceived: String(Boolean(filters.includeReceived))
@@ -49,7 +50,7 @@ export async function fetchActiveShipments(filters: {
     if (filters.status) params.set("status", filters.status);
     if (filters.startDate) params.set("startDate", filters.startDate);
     if (filters.endDate) params.set("endDate", filters.endDate);
-    const res = await fetch(`/api/manufacturing/purchase-orders?${params.toString()}`, { signal });
+    const res = await fetch(`/api/manufacturing/shop-floor-and-quality/qa-receiving-inspections?${params.toString()}`, { signal });
     if (!res.ok) throw new Error("Failed to load active shipments");
     const body = await res.json();
     return body.data || [];
@@ -376,7 +377,7 @@ export async function fetchQaReceivingAttachments(options: {
     if (options.receivingHeaderId != null && options.receivingHeaderId > 0) {
         params.set("receivingHeaderId", String(options.receivingHeaderId));
     }
-    const res = await fetch(`/api/manufacturing/qa-receiving/attachments?${params.toString()}`, {
+    const res = await fetch(`/api/manufacturing/shop-floor-and-quality/qa-receiving-inspections/attachments?${params.toString()}`, {
         signal: options.signal
     });
     const body = await res.json().catch(() => ({}));
@@ -406,7 +407,7 @@ export async function uploadQaReceivingAttachment(input: {
     }
     formData.set("file", input.file);
 
-    const res = await fetch("/api/manufacturing/qa-receiving/attachments", {
+    const res = await fetch("/api/manufacturing/shop-floor-and-quality/qa-receiving-inspections/attachments", {
         method: "POST",
         body: formData
     });
@@ -418,7 +419,7 @@ export async function uploadQaReceivingAttachment(input: {
 }
 
 export async function deleteQaReceivingAttachment(attachmentId: number): Promise<void> {
-    const res = await fetch(`/api/manufacturing/qa-receiving/attachments/${attachmentId}`, {
+    const res = await fetch(`/api/manufacturing/shop-floor-and-quality/qa-receiving-inspections/attachments/${attachmentId}`, {
         method: "DELETE"
     });
     if (!res.ok) {

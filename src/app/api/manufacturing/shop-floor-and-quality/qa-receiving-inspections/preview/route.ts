@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { RECEIVING_QUEUE_INVENTORY_STATUS_IDS } from "@/app/api/manufacturing/procurement/_domain";
+import { INVENTORY_STATUS, RECEIVING_QUEUE_INVENTORY_STATUS_IDS } from "@/app/api/manufacturing/procurement/_domain";
+import { hasPendingAwaitingQaReceipts } from "../_pending-qa-receipts";
 import { procurementDirectusFetch, procurementDirectusRead, ProcurementDirectusError } from "@/app/api/manufacturing/procurement/_directus";
 import {
     PURCHASE_ORDER_MODULE_PATHS,
@@ -380,7 +381,11 @@ export async function POST(request: Request) {
         const forceClosedMessage = forceReceivedIntakeMessage(header.force_received_at);
         if (forceClosedMessage) throw new ReceivingPreviewError(forceClosedMessage, 409);
         const statusId = positiveInteger(header.inventory_status, "transaction_status_id") || Number(header.inventory_status);
-        if (!replacementFlow && !RECEIVING_QUEUE_INVENTORY_STATUS_IDS.some((eligible: number) => eligible === statusId)) {
+        const isEligibleQueueStatus = RECEIVING_QUEUE_INVENTORY_STATUS_IDS.some((eligible: number) => eligible === statusId);
+        const isConcurrentWarehouseWithPendingQa =
+            statusId === INVENTORY_STATUS.WAREHOUSE_RECEIVING
+            && await hasPendingAwaitingQaReceipts(shipmentId);
+        if (!replacementFlow && !isEligibleQueueStatus && !isConcurrentWarehouseWithPendingQa) {
             throw new ReceivingPreviewError("The purchase order must be moved to QA (Receiving) before it can be received.", 409);
         }
         if (receivingHeaderId && replacementFlow) {
@@ -561,7 +566,7 @@ export async function POST(request: Request) {
                     Math.max(0, orderedQuantity - previous.accepted),
                     Math.max(0, orderedQuantity - previous.received)
                 );
-            if (!Number.isFinite(orderedQuantity) || orderedQuantity <= 0) {
+            if (!Number.isFinite(orderedQuantity) || orderedQuantity < 0) {
                 throw new ReceivingPreviewError(`Line ${line.lineId} has an invalid ordered quantity.`);
             }
             remainingByLine.set(line.lineId, remainingQuantity);

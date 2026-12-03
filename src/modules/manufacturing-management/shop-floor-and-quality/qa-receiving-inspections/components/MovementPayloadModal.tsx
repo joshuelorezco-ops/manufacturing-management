@@ -1,18 +1,37 @@
 "use client";
 
 import React from "react";
-import { AlertTriangle, CheckCircle2, ClipboardCheck, PackageCheck, Printer, Loader2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ClipboardCheck, ExternalLink, FileSpreadsheet, FileText, Image as ImageIcon, Loader2, PackageCheck, Paperclip, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { ReceivingCommitResult, ReceivingMovementRoute, ReceivingPreview, ShipmentLineItem } from "../types";
+import type { QaReceivingAttachmentRecord, ReceivingCommitResult, ReceivingMovementRoute, ReceivingPreview, ShipmentLineItem } from "../types";
+import { fetchQaReceivingAttachments } from "../services/qa-api";
+import { formatPhtTimestamp } from "@/modules/manufacturing-management/shared/pht-date";
 import { downloadPurchaseOrderPrintable } from "@/modules/manufacturing-management/procurement-and-inbound/incoming-shipments/services/purchase-order-print-api";
+
+function formatAttachmentSize(bytes: number | null | undefined): string {
+    if (!bytes || bytes <= 0) return "0 B";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function isImageMime(mime: string | null | undefined): boolean {
+    return Boolean(mime && mime.startsWith("image/"));
+}
+
+function isSpreadsheetMime(mime: string | null | undefined, fileName: string): boolean {
+    if (mime?.includes("spreadsheet") || mime?.includes("excel") || mime?.includes("csv")) return true;
+    return /\.(xlsx?|csv)$/i.test(fileName);
+}
 
 interface MovementPayloadModalProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     preview: ReceivingPreview | null;
     lineItems: ShipmentLineItem[];
+    purchaseOrderId?: number | null;
     purchaseOrderNumber?: string | null;
     commitReady: boolean;
     posting: boolean;
@@ -34,6 +53,7 @@ export default function MovementPayloadModal({
     onOpenChange,
     preview,
     lineItems,
+    purchaseOrderId,
     purchaseOrderNumber,
     commitReady,
     posting,
@@ -44,6 +64,10 @@ export default function MovementPayloadModal({
 }: MovementPayloadModalProps) {
     const [verified, setVerified] = React.useState(false);
     const [printLoading, setPrintLoading] = React.useState<"qa" | "storage" | null>(null);
+    const [attachments, setAttachments] = React.useState<QaReceivingAttachmentRecord[]>([]);
+    const [attachmentsLoading, setAttachmentsLoading] = React.useState(false);
+
+    const resolvedPurchaseOrderId = purchaseOrderId || lineItems[0]?.shipment_id || null;
 
     React.useEffect(() => {
         if (open) {
@@ -51,6 +75,29 @@ export default function MovementPayloadModal({
             setPrintLoading(null);
         }
     }, [open, preview]);
+
+    React.useEffect(() => {
+        if (!open || !resolvedPurchaseOrderId) {
+            setAttachments([]);
+            setAttachmentsLoading(false);
+            return;
+        }
+        const controller = new AbortController();
+        setAttachmentsLoading(true);
+        fetchQaReceivingAttachments({
+            purchaseOrderId: resolvedPurchaseOrderId,
+            receivingHeaderId: receivingHeaderId || null,
+            signal: controller.signal
+        })
+            .then(data => setAttachments(data))
+            .catch(() => {
+                if (!controller.signal.aborted) setAttachments([]);
+            })
+            .finally(() => {
+                if (!controller.signal.aborted) setAttachmentsLoading(false);
+            });
+        return () => controller.abort();
+    }, [open, resolvedPurchaseOrderId, receivingHeaderId]);
 
     const printCommittedDocument = async (documentType: "QA_GOODS_RECEIPT" | "STORAGE_LOT_ALLOCATION", key: "qa" | "storage") => {
         if (!committedResult) return;
@@ -481,6 +528,71 @@ export default function MovementPayloadModal({
                                 {passedRows.filter(row => row.route.unallocatedQuantity > 0).map(row => (
                                     <p key={row.lineId}><strong>{row.productName}:</strong> {row.route.unallocatedQuantity.toLocaleString()} Passed unit(s) remain unallocated.</p>
                                 ))}
+                            </div>
+                        )}
+                    </section>
+
+                    <section className="space-y-2" aria-label="Inspection and Delivery Attachments">
+                        <div className="flex items-center gap-2">
+                            <Paperclip className="h-4 w-4 text-primary" />
+                            <h3 className="text-xs font-bold">Inspection &amp; Delivery Attachments</h3>
+                            <span className="text-[10px] text-muted-foreground">
+                                {attachmentsLoading ? "Loading..." : `${attachments.length} file${attachments.length === 1 ? "" : "s"}`}
+                            </span>
+                        </div>
+                        {attachmentsLoading ? (
+                            <div className="flex items-center gap-2 rounded-lg border px-3 py-3 text-xs text-muted-foreground">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                                <span>Loading attachments...</span>
+                            </div>
+                        ) : attachments.length === 0 ? (
+                            <div className="rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground">
+                                No inspection attachments uploaded
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                {attachments.map(attachment => {
+                                    const isImg = isImageMime(attachment.mime_type);
+                                    const isSheet = isSpreadsheetMime(attachment.mime_type, attachment.file_name);
+                                    const fileUrl = `/api/manufacturing/files?id=${encodeURIComponent(attachment.directus_file_id)}`;
+                                    return (
+                                        <div
+                                            key={attachment.id}
+                                            className="flex items-center justify-between gap-2.5 rounded-lg border bg-background px-3 py-2 text-xs"
+                                        >
+                                            <div className="flex min-w-0 items-center gap-2.5">
+                                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border bg-muted/50">
+                                                    {isImg ? (
+                                                        <ImageIcon className="h-4 w-4 text-emerald-600" />
+                                                    ) : isSheet ? (
+                                                        <FileSpreadsheet className="h-4 w-4 text-blue-600" />
+                                                    ) : (
+                                                        <FileText className="h-4 w-4 text-primary" />
+                                                    )}
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <p className="truncate font-semibold text-foreground" title={attachment.file_name}>
+                                                        {attachment.file_name}
+                                                    </p>
+                                                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                                                        <span>{formatAttachmentSize(attachment.file_size)}</span>
+                                                        <span>·</span>
+                                                        <span>{attachment.created_at ? formatPhtTimestamp(attachment.created_at) : "PHT"}</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <a
+                                                href={fileUrl}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold text-primary hover:bg-muted/60"
+                                            >
+                                                <span>View</span>
+                                                <ExternalLink className="h-3 w-3" />
+                                            </a>
+                                        </div>
+                                    );
+                                })}
                             </div>
                         )}
                     </section>

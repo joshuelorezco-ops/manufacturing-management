@@ -599,7 +599,7 @@ export default function ShipmentInspectionForm({
                             <p className="text-xs text-muted-foreground">Static audit ledger of all recorded receipts for this purchase order. Use the Receipt Number selector below to change the active inspection.</p>
                         </div>
                     </div>
-                    <div className="grid w-full grid-cols-[minmax(0,1.5fr)_80px_repeat(3,minmax(72px,0.5fr))] items-center gap-2 border-b bg-muted/40 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <div className="grid w-full grid-cols-[minmax(0,1.5fr)_128px_repeat(3,minmax(72px,0.5fr))] items-center gap-2 border-b bg-muted/40 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                         <span>Receipt / Date</span>
                         <span>Status</span>
                         <span className="text-right">Received</span>
@@ -609,11 +609,16 @@ export default function ShipmentInspectionForm({
                     <div className="divide-y">
                         {receiptOptions.map(option => {
                             const isSelected = selectedReceipt?.key === option.key;
+                            const statusLabel = option.isCurrent
+                                ? "Awaiting QA"
+                                : (!option.postingStatus || option.postingStatus.toLowerCase() === "posted")
+                                    ? "Posted Inventory"
+                                    : option.postingStatus;
                             return (
                                 <div
                                     key={option.key}
                                     aria-current={isSelected ? "true" : undefined}
-                                    className={`grid w-full grid-cols-[minmax(0,1.5fr)_80px_repeat(3,minmax(72px,0.5fr))] items-center gap-2 px-3 py-2 text-left ${isSelected ? "bg-primary/5 ring-1 ring-inset ring-primary/30" : ""}`}
+                                    className={`grid w-full grid-cols-[minmax(0,1.5fr)_128px_repeat(3,minmax(72px,0.5fr))] items-center gap-2 px-3 py-2 text-left ${isSelected ? "bg-primary/5 ring-1 ring-inset ring-primary/30" : ""}`}
                                 >
                                     <span className="min-w-0">
                                         <span className="block truncate text-xs font-bold text-foreground">{option.receiptNumber}</span>
@@ -622,11 +627,11 @@ export default function ShipmentInspectionForm({
                                         </span>
                                     </span>
                                     <span className="min-w-0">
-                                        <span className={`inline-block rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase ${option.isCurrent
+                                        <span className={`inline-block whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase ${option.isCurrent
                                             ? "bg-primary/10 text-primary"
                                             : "bg-emerald-500/10 text-emerald-700"
                                             }`}>
-                                            {option.isCurrent ? "Awaiting QA" : option.postingStatus || "Posted"}
+                                            {statusLabel}
                                         </span>
                                     </span>
                                     <span className="text-right text-xs font-semibold text-foreground">{formatQuantity(option.receivedQuantity)}</span>
@@ -896,7 +901,14 @@ export default function ShipmentInspectionForm({
                                     ) : null}
 
                                     <div className="flex-1 min-w-0">
-                                        <span className="font-bold text-sm sm:text-base text-foreground block truncate">{prod.product_name}</span>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="font-bold text-sm sm:text-base text-foreground block truncate">{prod.product_name}</span>
+                                            {orderedVal === 0 && (
+                                                <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                                                    Unlisted / Added Item
+                                                </span>
+                                            )}
+                                        </div>
                                         <span className="text-xs text-muted-foreground font-mono">SKU: {prod.product_code || `ID-${prod.product_id}`}</span>
                                         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs font-semibold text-muted-foreground">
                                             {selectedShipment.status === "Partially Received" && line.latest_receipt?.receipt_number && (

@@ -1,7 +1,10 @@
 /* eslint-disable */
 import { NextResponse } from "next/server";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/procurement/_directus";
-import { canonicalBatchNumber } from "@/app/api/manufacturing/procurement/_domain";
+import { canonicalBatchNumber, INVENTORY_STATUS } from "@/app/api/manufacturing/procurement/_domain";
+import { fetchIncomingShipmentsPage } from "@/app/api/manufacturing/procurement/shipments/shipments-helper";
+import { purchaseOrderListQuerySchema } from "@/app/api/manufacturing/purchase-orders/_schemas";
+import { fetchPendingAwaitingQaPurchaseOrderIds } from "./_pending-qa-receipts";
 import { handleQaReceivingPost } from "./_receiving-service";
 import { movementStockKey, sumMovementQuantitiesByStorageLot, sumMovementQuantitiesByStock, uniqueRowsByMovementStockKey } from "./_movement-stock";
 import {
@@ -242,6 +245,61 @@ export async function GET(request: Request) {
 
         if (parsedProductId === null || action !== null) {
             await requirePurchaseOrderModuleAccess({ modulePath: PURCHASE_ORDER_MODULE_PATHS.receiving });
+        }
+
+        // Action: Fetch QA Receiving queue (includes WAREHOUSE_RECEIVING POs that have pending Awaiting QA receipts)
+        if (action === "queue") {
+            const values = Object.fromEntries(searchParams.entries());
+            delete values.action;
+            const parsed = purchaseOrderListQuerySchema.safeParse({
+                ...values,
+                queue: "receiving"
+            });
+            if (!parsed.success) {
+                return NextResponse.json({ error: "Invalid QA receiving queue query.", details: parsed.error.flatten() }, { status: 400 });
+            }
+
+            const [primaryPage, pendingQaPoIds] = await Promise.all([
+                fetchIncomingShipmentsPage(parsed.data),
+                fetchPendingAwaitingQaPurchaseOrderIds()
+            ]);
+
+            const shouldIncludeConcurrentWarehousePos =
+                pendingQaPoIds.length > 0 &&
+                (!parsed.data.status || parsed.data.status === "QA Receiving" || parsed.data.status === "Warehouse Receiving");
+
+            if (!shouldIncludeConcurrentWarehousePos) {
+                return NextResponse.json(primaryPage);
+            }
+
+            const pendingQaSet = new Set(pendingQaPoIds);
+            const existingIds = new Set(
+                (primaryPage.data || []).map((item: { shipment_id?: number }) => Number(item.shipment_id))
+            );
+
+            const warehousePage = await fetchIncomingShipmentsPage({
+                ...parsed.data,
+                queue: undefined,
+                status: undefined,
+                inventoryStatus: INVENTORY_STATUS.WAREHOUSE_RECEIVING,
+                limit: Math.max(parsed.data.limit, 100)
+            });
+
+            const concurrentItems = (warehousePage.data || []).filter(
+                (item: { shipment_id?: number }) => {
+                    const id = Number(item.shipment_id);
+                    return pendingQaSet.has(id) && !existingIds.has(id);
+                }
+            );
+
+            if (concurrentItems.length === 0) {
+                return NextResponse.json(primaryPage);
+            }
+
+            return NextResponse.json({
+                ...primaryPage,
+                data: [...concurrentItems, ...(primaryPage.data || [])]
+            });
         }
 
         // Action: Fetch branches

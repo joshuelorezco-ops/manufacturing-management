@@ -359,7 +359,11 @@ export function useQAReceiving({
         return shipments
         .filter(s => {
             // Warehouse-received orders enter QA; legacy For Pickup orders remain readable during migration.
-            if (!isReceivingQueueShipmentStatus(s.inventory_status ?? s.status) && s.status !== "Received") return false;
+            // POs in Warehouse Receiving returned by the QA queue already have submitted Awaiting QA receipts.
+            const isConcurrentWarehouseWithPendingQa =
+                Number(s.inventory_status) === INVENTORY_STATUS.WAREHOUSE_RECEIVING
+                || s.status === "Warehouse Receiving";
+            if (!isReceivingQueueShipmentStatus(s.inventory_status ?? s.status) && s.status !== "Received" && !isConcurrentWarehouseWithPendingQa) return false;
 
             // 1. PO# filter (case-insensitive search on PO number, reference, or shipment ID)
             if (searchPO.trim()) {
@@ -372,7 +376,8 @@ export function useQAReceiving({
 
             // 2. Status filter
             if (searchStatus) {
-                if (!shipmentStatusMatchesFilter(s.status, searchStatus)) return false;
+                const matchesConcurrentQaFilter = isConcurrentWarehouseWithPendingQa && searchStatus === "QA Receiving";
+                if (!shipmentStatusMatchesFilter(s.status, searchStatus) && !matchesConcurrentQaFilter) return false;
             } else {
                 // If no specific status is selected, follow showReceived logic
                 if (!showReceived && s.status === "Received") return false;
@@ -572,7 +577,10 @@ export function useQAReceiving({
         const normalizedPurchaseOrderBranchId = Number.isSafeInteger(purchaseOrderBranchId) && purchaseOrderBranchId > 0
             ? String(purchaseOrderBranchId)
             : "";
-        if (!isReplacement && !isReceivingQueueShipmentStatus(shipment.inventory_status ?? shipment.status) && !isReceived) {
+        const isConcurrentWarehouseWithPendingQa =
+            Number(shipment.inventory_status) === INVENTORY_STATUS.WAREHOUSE_RECEIVING
+            || shipment.status === "Warehouse Receiving";
+        if (!isReplacement && !isReceivingQueueShipmentStatus(shipment.inventory_status ?? shipment.status) && !isReceived && !isConcurrentWarehouseWithPendingQa) {
             toast.error("The purchase order must complete Warehouse Receiving before QA inspection.");
             clearInspection();
             return;

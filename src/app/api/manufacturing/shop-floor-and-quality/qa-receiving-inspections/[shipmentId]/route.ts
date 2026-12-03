@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { fetchIncomingShipmentById, fetchShipmentLineItems } from "@/app/api/manufacturing/procurement/shipments/shipments-helper";
-import { isReceivingQueueShipmentStatus } from "@/app/api/manufacturing/procurement/_domain";
+import { INVENTORY_STATUS, isReceivingQueueShipmentStatus } from "@/app/api/manufacturing/procurement/_domain";
+import { hasPendingAwaitingQaReceipts } from "../_pending-qa-receipts";
 import {
     PURCHASE_ORDER_MODULE_PATHS,
     PurchaseOrderAuthorizationError,
@@ -44,8 +45,12 @@ export async function GET(
             throw new QaReceivingDetailError(404, "The purchase order could not be found.");
         }
 
+        const isConcurrentWarehouseWithPendingQa =
+            Number(shipment.inventory_status) === INVENTORY_STATUS.WAREHOUSE_RECEIVING
+            && await hasPendingAwaitingQaReceipts(shipmentId);
         const eligibleForReceiving = shipment.status === "Received"
-            || isReceivingQueueShipmentStatus(shipment.inventory_status ?? shipment.status);
+            || isReceivingQueueShipmentStatus(shipment.inventory_status ?? shipment.status)
+            || isConcurrentWarehouseWithPendingQa;
         if (!eligibleForReceiving) {
             throw new QaReceivingDetailError(409, "This purchase order is not eligible for QA receiving.");
         }

@@ -1,5 +1,6 @@
 import { procurementDirectusFetch } from "@/app/api/manufacturing/procurement/_directus";
 import { INVENTORY_STATUS, PAYMENT_STATUS } from "@/app/api/manufacturing/procurement/_domain";
+import { hasPendingAwaitingQaReceipts } from "./_pending-qa-receipts";
 import { formatPhtDateTime } from "@/app/api/manufacturing/directus-api";
 import { acceptedQuantity } from "./_receiving-status";
 import { summarizeReceivingHistory } from "./_receiving-history";
@@ -182,6 +183,9 @@ export async function forceReceivePurchaseOrder(input: {
             paymentStatus: order.payment_status
         });
         if (!eligibility.ok) throw new ForceReceivedError(eligibility.message, eligibility.status);
+        if (Number(order.inventory_status) === INVENTORY_STATUS.WAREHOUSE_RECEIVING || await hasPendingAwaitingQaReceipts(shipmentId)) {
+            throw new ForceReceivedError("Cannot force-receive this purchase order while a Warehouse Receiving draft or pending QA receipt is open.", 409);
+        }
         if (!snapshots.some(line => line.remainingAcceptedQuantity > 0)) {
             throw new ForceReceivedError("This purchase order has no remaining accepted quantity to close.", 409);
         }

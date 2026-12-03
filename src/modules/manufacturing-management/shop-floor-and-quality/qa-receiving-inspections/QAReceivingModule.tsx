@@ -293,6 +293,7 @@ export default function QAReceivingModule({
                     onOpenChange={setPreviewOpen}
                     preview={receivingPreview}
                     lineItems={lineItems}
+                    purchaseOrderId={selectedShipment?.shipment_id ?? null}
                     purchaseOrderNumber={selectedPurchaseOrderNumber}
                     commitReady={receivingCommitReady}
                     posting={postingInspection}
