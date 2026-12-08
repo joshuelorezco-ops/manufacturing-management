@@ -4,6 +4,7 @@ import {
     buildRevisionSnapshot,
     directusRequest,
     fetchConfiguredTimeZone,
+    fetchUserNameMap,
     nextDocumentNumber,
     normalizeInspectionTypes,
     normalizeProducts,
@@ -70,26 +71,12 @@ export async function GET(request: Request) {
             ]);
 
             const revList = Array.isArray(revRaw) ? revRaw : [];
-            const savedByIds = [...new Set(revList.map((r) => relationId(r.saved_by, ["user_id", "id"])).filter((id): id is number => id !== null))];
-            const userNameMap = new Map<number, string>();
-
-            if (savedByIds.length > 0) {
-                try {
-                    const users = await directusRequest<Record<string, unknown>[]>(
-                        `/items/user?filter[user_id][_in]=${savedByIds.join(",")}&fields=user_id,user_fname,user_lname&limit=-1`,
-                        {},
-                        "Fetch revision authors"
-                    );
-                    for (const u of Array.isArray(users) ? users : []) {
-                        const uid = Number(u.user_id);
-                        const fullName = [u.user_fname, u.user_lname].filter(Boolean).join(" ").trim();
-                        if (Number.isSafeInteger(uid) && fullName) {
-                            userNameMap.set(uid, fullName);
-                        }
-                    }
-                } catch {
-                    // Author display name degrades cleanly to User ID / "-" without failing bootstrap
-                }
+            const savedByIds = revList.map((r) => relationId(r.saved_by, ["user_id", "id"]));
+            let userNameMap = new Map<number, string>();
+            try {
+                userNameMap = await fetchUserNameMap(savedByIds);
+            } catch {
+                // Keep empty map so UI shows User ID / "-" if user lookup fails
             }
 
             const revisions: QARevisionRecord[] = revList.map((r) => {
@@ -98,7 +85,7 @@ export async function GET(request: Request) {
                     revision_id: Number(r.revision_id),
                     template_id: Number(r.template_id),
                     document_no: String(r.document_no || ""),
-                    revision_code: String(r.revision_code || "A"),
+                    revision_code: String(r.revision_code || "1"),
                     effective_date: r.effective_date ? String(r.effective_date).slice(0, 10) : null,
                     change_summary: r.change_summary ? String(r.change_summary) : null,
                     compliance_score: Number(r.compliance_score ?? 0),
@@ -175,7 +162,7 @@ export async function POST(request: Request) {
                 method: "POST",
                 body: JSON.stringify({
                     document_no: docNo,
-                    revision: "A",
+                    revision: "1",
                     current_revision_id: null,
                     template_name: payload.template_name,
                     description: payload.description,
@@ -308,9 +295,9 @@ export async function POST(request: Request) {
                 body: JSON.stringify({
                     template_id: createdTemplateId,
                     document_no: docNo,
-                    revision_code: "A",
+                    revision_code: "1",
                     effective_date: payload.effective_date,
-                    change_summary: payload.change_summary || "Initial release (Rev A)",
+                    change_summary: payload.change_summary || "Initial release (Rev 1)",
                     compliance_score: payload.compliance_score,
                     snapshot_json: buildRevisionSnapshot(preRevisionAggregate),
                     saved_by: actorId,
@@ -333,16 +320,26 @@ export async function POST(request: Request) {
             "Commit template revision pointer"
         );
 
+        let authorName: string | null = null;
+        if (actorId) {
+            try {
+                const nameMap = await fetchUserNameMap([actorId]);
+                authorName = nameMap.get(actorId) || null;
+            } catch {
+                authorName = null;
+            }
+        }
+
         const revRecord: QARevisionRecord = {
             revision_id: Number(createdRev.revision_id),
             template_id: createdTemplateId,
             document_no: docNo,
-            revision_code: "A",
+            revision_code: "1",
             effective_date: payload.effective_date,
-            change_summary: payload.change_summary || "Initial release (Rev A)",
+            change_summary: payload.change_summary || "Initial release (Rev 1)",
             compliance_score: payload.compliance_score,
             saved_by: actorId,
-            saved_by_name: null,
+            saved_by_name: authorName,
             saved_at: nowUtc,
         };
 

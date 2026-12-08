@@ -5,6 +5,7 @@ import {
     canonicalSignatureFromAggregate,
     canonicalSignatureFromPayload,
     directusRequest,
+    fetchUserNameMap,
     nextRevisionCode,
     normalizeInspectionTypes,
     normalizeProductTypes,
@@ -88,7 +89,7 @@ export async function PATCH(
         const liveParams = Array.isArray(liveParamsRaw) ? liveParamsRaw : [];
         const liveRevs = Array.isArray(liveRevsRaw) ? liveRevsRaw : [];
 
-        const liveRevision = String(liveTpl.revision || "A");
+        const liveRevision = String(liveTpl.revision || "1");
         const liveRevisionId = relationId(liveTpl.current_revision_id, ["revision_id", "id"]);
 
         // 1. Optimistic Concurrency Check (HTTP 409 Conflict)
@@ -108,18 +109,31 @@ export async function PATCH(
             );
         }
 
-        const formattedLiveRevs: QARevisionRecord[] = liveRevs.map((r) => ({
-            revision_id: Number(r.revision_id),
-            template_id: Number(r.template_id),
-            document_no: String(r.document_no || ""),
-            revision_code: String(r.revision_code || "A"),
-            effective_date: r.effective_date ? String(r.effective_date).slice(0, 10) : null,
-            change_summary: r.change_summary ? String(r.change_summary) : null,
-            compliance_score: Number(r.compliance_score ?? 0),
-            saved_by: relationId(r.saved_by, ["user_id", "id"]),
-            saved_by_name: null,
-            saved_at: String(r.saved_at || ""),
-        }));
+        let userNameMap = new Map<number, string>();
+        try {
+            userNameMap = await fetchUserNameMap([
+                actorId,
+                ...liveRevs.map((r) => relationId(r.saved_by, ["user_id", "id"])),
+            ]);
+        } catch {
+            // Keep empty map so UI degrades cleanly if user lookup fails
+        }
+
+        const formattedLiveRevs: QARevisionRecord[] = liveRevs.map((r) => {
+            const uid = relationId(r.saved_by, ["user_id", "id"]);
+            return {
+                revision_id: Number(r.revision_id),
+                template_id: Number(r.template_id),
+                document_no: String(r.document_no || ""),
+                revision_code: String(r.revision_code || "1"),
+                effective_date: r.effective_date ? String(r.effective_date).slice(0, 10) : null,
+                change_summary: r.change_summary ? String(r.change_summary) : null,
+                compliance_score: Number(r.compliance_score ?? 0),
+                saved_by: uid,
+                saved_by_name: uid ? userNameMap.get(uid) || null : null,
+                saved_at: String(r.saved_at || ""),
+            };
+        });
 
         const liveAggregate = assembleTemplateAggregate(
             liveTpl,
@@ -142,6 +156,10 @@ export async function PATCH(
                 unchanged: true,
                 template: liveAggregate,
             });
+        }
+
+        if (!normalizedPayload.change_summary) {
+            throw new QAApiError("Revision change summary is required when saving a new revision.", 400, "VALIDATION_ERROR");
         }
 
         // 3. Upsert / Soft-Deactivate Standards (never DELETE)
@@ -385,7 +403,7 @@ export async function PATCH(
                     document_no: docNo,
                     revision_code: nextRev,
                     effective_date: normalizedPayload.effective_date,
-                    change_summary: normalizedPayload.change_summary || `Updated to Rev ${nextRev}`,
+                    change_summary: normalizedPayload.change_summary || null,
                     compliance_score: normalizedPayload.compliance_score,
                     snapshot_json: buildRevisionSnapshot(snapshotAggregate),
                     saved_by: actorId,
@@ -435,10 +453,10 @@ export async function PATCH(
             document_no: docNo,
             revision_code: nextRev,
             effective_date: normalizedPayload.effective_date,
-            change_summary: normalizedPayload.change_summary || `Updated to Rev ${nextRev}`,
+            change_summary: normalizedPayload.change_summary || null,
             compliance_score: normalizedPayload.compliance_score,
             saved_by: actorId,
-            saved_by_name: null,
+            saved_by_name: actorId ? userNameMap.get(actorId) || null : null,
             saved_at: nowUtc,
         };
 
