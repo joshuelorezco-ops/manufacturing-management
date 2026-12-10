@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { isJobOrderStatus, JOB_ORDER_STATUS } from "../../job-order-status";
-import type { LaborPositionCosting, VersionOverheadItem } from "../../planning-engineering/utils/cogs-helper";
+import type { ProductionMetricsInput } from "../../planning-engineering/utils/production-metrics";
 import {
     type JobOrderSubmoduleSlug,
     type PlanningStage,
@@ -39,8 +39,8 @@ export interface BomRecord {
     uom_id?: number | { unit_id?: number; id?: number } | null;
     expected_yield_percentage?: number | null;
     custom_overhead?: number | null;
-    labor_positions?: LaborPositionCosting[];
-    overhead_items?: VersionOverheadItem[];
+    labor_positions?: ProductionMetricsInput["laborPositions"];
+    overhead_items?: ProductionMetricsInput["overheadItems"];
     [key: string]: unknown;
 }
 
