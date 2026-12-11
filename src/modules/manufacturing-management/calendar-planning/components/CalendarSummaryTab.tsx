@@ -32,7 +32,9 @@ export function CalendarSummaryTab({
 
     const totalOutput = runs.reduce((sum, r) => sum + r.targetQty, 0);
     const totalHours = Number(runs.reduce((sum, r) => sum + r.plannedHours, 0).toFixed(1));
-    const peggedCount = runs.filter((r) => Boolean(r.linkedSoId)).length;
+    const peggedCount = runs.filter(
+        (r) => Boolean(r.linkedSoId) || Boolean(r.linkedSoIds && r.linkedSoIds.length > 0)
+    ).length;
     const coveragePct = runs.length > 0 ? Math.round((peggedCount / runs.length) * 100) : 0;
     const postedCount = runs.filter((r) => r.status === "Released").length;
 
@@ -131,7 +133,15 @@ export function CalendarSummaryTab({
                                 const alloc = getRunAllocationStatus(run, productMap.get(run.productId));
                                 const wcName =
                                     workCenterMap.get(run.workCenterId)?.name ?? `Line #${run.workCenterId}`;
-                                const linkedSo = run.linkedSoId ? soMap.get(run.linkedSoId) : null;
+                                const linkedIds =
+                                    run.linkedSoIds && run.linkedSoIds.length > 0
+                                        ? run.linkedSoIds
+                                        : run.linkedSoId
+                                        ? [run.linkedSoId]
+                                        : [];
+                                const linkedLabels = linkedIds.map(
+                                    (id) => soMap.get(id)?.orderNo ?? id
+                                );
                                 const isPosted = run.status === "Released";
 
                                 return (
@@ -160,8 +170,10 @@ export function CalendarSummaryTab({
                                             </span>
                                         </td>
                                         <td className="px-4 py-3 whitespace-nowrap">
-                                            {linkedSo ? (
-                                                <span className="font-semibold text-primary">{linkedSo.orderNo}</span>
+                                            {linkedLabels.length > 0 ? (
+                                                <span className="font-semibold text-primary">
+                                                    {linkedLabels.join(", ")}
+                                                </span>
                                             ) : (
                                                 <span className="text-muted-foreground">Buffer Stock</span>
                                             )}

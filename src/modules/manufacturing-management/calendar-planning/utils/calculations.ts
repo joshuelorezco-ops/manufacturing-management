@@ -110,7 +110,7 @@ export function calculateAllocationReadiness(
  * Sales Order pegging status: Pegged to Run whenever >= 1 run references it.
  */
 export function isSalesOrderPegged(soId: string, runs: ScheduledRun[]): boolean {
-    return runs.some((r) => r.linkedSoId === soId);
+    return runs.some((r) => (r.linkedSoIds ? r.linkedSoIds.includes(soId) : r.linkedSoId === soId));
 }
 
 function escapeCsvCell(value: string | number): string {
@@ -142,9 +142,16 @@ export function buildScheduleSummaryCsv(
 
     const rows = runs.map((run) => {
         const wcName = workCenterMap.get(run.workCenterId)?.name ?? `Line #${run.workCenterId}`;
-        const soLabel = run.linkedSoId
-            ? soMap.get(run.linkedSoId)?.orderNo ?? run.linkedSoId
-            : "Buffer Stock";
+        const linkedIds =
+            run.linkedSoIds && run.linkedSoIds.length > 0
+                ? run.linkedSoIds
+                : run.linkedSoId
+                ? [run.linkedSoId]
+                : [];
+        const soLabel =
+            linkedIds.length > 0
+                ? linkedIds.map((id) => soMap.get(id)?.orderNo ?? id).join(", ")
+                : "Buffer Stock";
 
         return [
             run.date,

@@ -95,7 +95,8 @@ export interface ScheduledRun {
     allocatedKg: number;
     ingredientAllocations?: Record<number, number>; // materialProductId -> allocatedQty
     routeWorkCenters?: Record<number, number>; // routeId -> workCenterId
-    linkedSoId: string | null; // null => Buffer Stock
+    linkedSoId: string | null; // primary linked SO (null => Buffer Stock)
+    linkedSoIds?: string[]; // multiple selected SO IDs
     status?: string;
 }
 

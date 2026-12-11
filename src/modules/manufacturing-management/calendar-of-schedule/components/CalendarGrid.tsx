@@ -1,16 +1,27 @@
 import React from "react";
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
-import { JobOrder, IncomingShipment, DailyBreakdownItem } from "../types";
+import {
+    CalendarPlanRun,
+    DailyBreakdownItem,
+    IncomingShipment,
+    JobOrder,
+    ScheduleFilterMode,
+    UnplannedSalesOrder,
+} from "../types";
 import { isJobOrderStatus, JOB_ORDER_STATUS } from "../../job-order-status";
 
 interface CalendarGridProps {
     currentDate: Date;
     jobOrders: JobOrder[];
+    calendarPlans: CalendarPlanRun[];
+    unplannedSalesOrders: UnplannedSalesOrder[];
     shipments: IncomingShipment[];
-    filterMode: "all" | "jo" | "shipments";
+    filterMode: ScheduleFilterMode;
     loadingShipments: boolean;
     handleSelectJO: (jo: JobOrder) => void;
     handleSelectShipment: (ship: IncomingShipment) => void;
+    handleSelectPlan: (plan: CalendarPlanRun) => void;
+    handleSelectUnplannedSo: (so: UnplannedSalesOrder) => void;
     nextMonth: () => void;
     prevMonth: () => void;
     handleResetDate: () => void;
@@ -19,21 +30,25 @@ interface CalendarGridProps {
 export function CalendarGrid({
     currentDate,
     jobOrders,
+    calendarPlans,
+    unplannedSalesOrders,
     shipments,
     filterMode,
     loadingShipments,
     handleSelectJO,
     handleSelectShipment,
+    handleSelectPlan,
+    handleSelectUnplannedSo,
     nextMonth,
     prevMonth,
-    handleResetDate
+    handleResetDate,
 }: CalendarGridProps) {
     const year = currentDate.getFullYear();
     const month = currentDate.getMonth();
 
     const monthNames = [
         "January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November", "December"
+        "July", "August", "September", "October", "November", "December",
     ];
 
     const firstDayIndex = new Date(year, month, 1).getDay();
@@ -47,6 +62,10 @@ export function CalendarGrid({
         daysArray.push(i);
     }
 
+    const showPlanning = filterMode === "all" || filterMode === "planning";
+    const showJobOrders = filterMode === "all" || filterMode === "jo";
+    const showShipments = filterMode === "all" || filterMode === "shipments";
+
     return (
         <div className="border rounded-xl bg-card shadow-sm overflow-hidden flex flex-col relative">
             {loadingShipments && (
@@ -56,7 +75,7 @@ export function CalendarGrid({
             )}
 
             {/* Calendar Month Selector Header */}
-            <div className="flex justify-between items-center px-6 py-4 bg-muted/15 border-b">
+            <div className="flex flex-wrap justify-between items-center gap-3 px-6 py-4 bg-muted/15 border-b">
                 <div className="flex items-center gap-2">
                     <CalendarIcon className="h-5 w-5 text-primary" />
                     <span className="font-extrabold text-foreground text-sm tracking-tight">
@@ -65,24 +84,53 @@ export function CalendarGrid({
                 </div>
                 <div className="flex items-center gap-1">
                     <button
+                        type="button"
                         onClick={prevMonth}
                         className="p-1.5 rounded-lg border hover:bg-muted text-muted-foreground transition-all"
+                        aria-label="Previous month"
                     >
                         <ChevronLeft className="h-4 w-4" />
                     </button>
                     <button
+                        type="button"
                         onClick={handleResetDate}
                         className="px-3 py-1 border hover:bg-muted text-xs font-semibold text-muted-foreground rounded-lg transition-all"
                     >
                         Today
                     </button>
                     <button
+                        type="button"
                         onClick={nextMonth}
                         className="p-1.5 rounded-lg border hover:bg-muted text-muted-foreground transition-all"
+                        aria-label="Next month"
                     >
                         <ChevronRight className="h-4 w-4" />
                     </button>
                 </div>
+            </div>
+
+            {/* Color Legend */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b bg-muted/5 px-4 py-2 text-[10px] font-semibold text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm border border-dashed border-amber-500 bg-amber-500/20" />
+                    To Plan (Draft Run)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm border border-indigo-500 bg-indigo-500/20" />
+                    Planned (Posted Run)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm border border-dashed border-purple-500 bg-purple-500/20" />
+                    SO To Plan (Due Date)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm border border-emerald-500 bg-emerald-500/20" />
+                    Job Orders
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm border border-sky-500 bg-sky-500/20" />
+                    Incoming ETAs
+                </span>
             </div>
 
             {/* Weekday Titles */}
@@ -103,55 +151,114 @@ export function CalendarGrid({
                         return <div key={`empty-${index}`} className="p-2 bg-muted/5" />;
                     }
 
-                    // Format date matching the string formats YYYY-MM-DD
                     const cellMonthStr = String(month + 1).padStart(2, "0");
                     const cellDayStr = String(dayNum).padStart(2, "0");
                     const cellDateStr = `${year}-${cellMonthStr}-${cellDayStr}`;
 
-                    // Find JOS, Shipments, and Daily runs matching this cell's date
-                    const cellJOs = (filterMode === "all" || filterMode === "jo") 
-                        ? jobOrders.filter(jo => jo.due_date === cellDateStr)
+                    const cellPlanningRuns = showPlanning
+                        ? calendarPlans.filter((plan) => plan.date === cellDateStr)
                         : [];
-                        
+
+                    const cellUnplannedSos = showPlanning
+                        ? unplannedSalesOrders.filter((so) => so.dueDate === cellDateStr)
+                        : [];
+
+                    const cellJOs = showJobOrders
+                        ? jobOrders.filter((jo) => jo.due_date === cellDateStr)
+                        : [];
+
                     const cellDailyRuns: { jo: JobOrder; run: DailyBreakdownItem }[] = [];
-                    if (filterMode === "all" || filterMode === "jo") {
-                        jobOrders.forEach(jo => {
+                    if (showJobOrders) {
+                        jobOrders.forEach((jo) => {
                             if (jo.dailyBreakdown && Array.isArray(jo.dailyBreakdown)) {
-                                const matchedRun = jo.dailyBreakdown.find((run: DailyBreakdownItem) => run.date === cellDateStr);
+                                const matchedRun = jo.dailyBreakdown.find(
+                                    (run: DailyBreakdownItem) => run.date === cellDateStr
+                                );
                                 if (matchedRun) {
                                     cellDailyRuns.push({ jo, run: matchedRun });
                                 }
                             }
                         });
                     }
-                        
-                    const cellShipments = (filterMode === "all" || filterMode === "shipments")
-                        ? shipments.filter(s => {
-                            const deliveryDate = s.lead_time_receiving || s.estimated_delivery_date || s.actual_delivery_date || s.date_received || s.created_at || "";
-                            return deliveryDate.split("T")[0] === cellDateStr;
-                        })
+
+                    const cellShipments = showShipments
+                        ? shipments.filter((s) => {
+                              const deliveryDate =
+                                  s.lead_time_receiving ||
+                                  s.estimated_delivery_date ||
+                                  s.actual_delivery_date ||
+                                  s.date_received ||
+                                  s.created_at ||
+                                  "";
+                              return deliveryDate.split("T")[0] === cellDateStr;
+                          })
                         : [];
 
                     const today = new Date();
-                    const isToday = today.getDate() === dayNum && today.getMonth() === month && today.getFullYear() === year;
+                    const isToday =
+                        today.getDate() === dayNum &&
+                        today.getMonth() === month &&
+                        today.getFullYear() === year;
 
                     return (
-                        <div key={dayNum} className="p-2 min-h-[90px] flex flex-col justify-between hover:bg-muted/10 transition-colors">
+                        <div
+                            key={dayNum}
+                            className="p-2 min-h-[100px] flex flex-col justify-between hover:bg-muted/10 transition-colors"
+                        >
                             {/* Date Number Label */}
-                            <span className={`h-5 w-5 rounded-full flex items-center justify-center text-xs font-bold ${
-                                isToday 
-                                    ? "bg-primary text-primary-foreground font-black" 
-                                    : "text-foreground"
-                            }`}>
+                            <span
+                                className={`h-5 w-5 rounded-full flex items-center justify-center text-xs font-bold ${
+                                    isToday
+                                        ? "bg-primary text-primary-foreground font-black"
+                                        : "text-foreground"
+                                }`}
+                            >
                                 {dayNum}
                             </span>
 
                             {/* Event pills list */}
                             <div className="space-y-1 mt-2 flex-1 flex flex-col justify-end">
+                                {/* Calendar Planning: Planned (Posted) & To Plan (Draft) Runs */}
+                                {cellPlanningRuns.map((plan) => {
+                                    const isPlanned = plan.planningStage === "planned";
+                                    const pillClass = isPlanned
+                                        ? "bg-indigo-500/10 text-indigo-700 border-indigo-500/30 hover:bg-indigo-500/20 dark:text-indigo-300"
+                                        : "border-dashed bg-amber-500/10 text-amber-700 border-amber-500/40 hover:bg-amber-500/20 dark:text-amber-300";
+
+                                    return (
+                                        <button
+                                            key={`plan-${plan.id}`}
+                                            type="button"
+                                            onClick={() => handleSelectPlan(plan)}
+                                            className={`w-full text-left truncate px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-transform hover:scale-98 ${pillClass}`}
+                                            title={`${
+                                                isPlanned ? "Planned (Posted)" : "To Plan (Draft)"
+                                            }: ${plan.runCode} — ${plan.productName} (${plan.targetQty.toLocaleString()} ${plan.uomLabel}, ${plan.plannedHours}h, ${plan.shift})`}
+                                        >
+                                            {isPlanned ? "✓ Plan: " : "📝 To Plan: "}
+                                            {plan.productCode} ({plan.targetQty.toLocaleString()})
+                                        </button>
+                                    );
+                                })}
+
+                                {/* Calendar Planning: Unplanned Open Sales Orders (Pending Schedule) */}
+                                {cellUnplannedSos.map((so) => (
+                                    <button
+                                        key={`unplanned-so-${so.id}`}
+                                        type="button"
+                                        onClick={() => handleSelectUnplannedSo(so)}
+                                        className="w-full text-left truncate px-1.5 py-0.5 rounded text-[10px] font-semibold border border-dashed bg-purple-500/10 text-purple-700 border-purple-500/35 hover:bg-purple-500/20 dark:text-purple-300 transition-transform hover:scale-98"
+                                        title={`SO To Plan: ${so.orderNo} — ${so.customerName} (${so.totalQty.toLocaleString()} units)`}
+                                    >
+                                        📋 SO To Plan: {so.orderNo} ({so.totalQty.toLocaleString()})
+                                    </button>
+                                ))}
+
                                 {/* Shipments Events (ETA Blue) */}
-                                {cellShipments.map(ship => (
+                                {cellShipments.map((ship) => (
                                     <button
                                         key={`ship-${ship.shipment_id}`}
+                                        type="button"
                                         onClick={() => handleSelectShipment(ship)}
                                         className="w-full text-left truncate px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-500/10 text-sky-600 border border-sky-500/20 transition-transform hover:scale-98"
                                         title={`Cargo ETA: ${ship.reference_number} (${ship.status})`}
@@ -162,34 +269,57 @@ export function CalendarGrid({
 
                                 {/* Job Order Daily Production Runs */}
                                 {cellDailyRuns.map(({ jo, run }) => {
-                                    let runStatusBg = "bg-primary/5 text-primary border-primary/20 hover:bg-primary/10";
+                                    let runStatusBg =
+                                        "bg-primary/5 text-primary border-primary/20 hover:bg-primary/10";
                                     if (run.status === "Finished" || run.status === "Completed") {
-                                        runStatusBg = "bg-emerald-500/10 text-emerald-500 border-emerald-500/20 hover:bg-emerald-500/20";
-                                    } else if (run.status === "Ongoing" || run.status === "In Progress") {
-                                        runStatusBg = "bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500/20";
+                                        runStatusBg =
+                                            "bg-emerald-500/10 text-emerald-500 border-emerald-500/20 hover:bg-emerald-500/20";
+                                    } else if (
+                                        run.status === "Ongoing" ||
+                                        run.status === "In Progress"
+                                    ) {
+                                        runStatusBg =
+                                            "bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500/20";
                                     }
-                                    
+
                                     return (
                                         <button
                                             key={`jo-run-${jo.jo_id}-${run.day}`}
+                                            type="button"
                                             onClick={() => handleSelectJO(jo)}
                                             className={`w-full text-left truncate px-1.5 py-0.5 rounded text-[9px] font-medium border ${runStatusBg} transition-transform hover:scale-98`}
                                             title={`JO Production Run: Day ${run.day} of ${jo.jo_id} (${run.quantity.toLocaleString()} units) - Status: ${run.status}`}
                                         >
-                                            🛠️ Day {run.day}: {jo.jo_id.replace("JO-", "")} ({run.quantity.toLocaleString()})
+                                            🛠️ Day {run.day}: {jo.jo_id.replace("JO-", "")} (
+                                            {run.quantity.toLocaleString()})
                                         </button>
                                     );
                                 })}
 
                                 {/* Job Orders Events (Due Dates) */}
-                                {cellJOs.map(jo => {
-                                    let bgClass = "bg-muted text-muted-foreground border-border";
-                                    if (isJobOrderStatus(jo.status, JOB_ORDER_STATUS.PROCEED, JOB_ORDER_STATUS.RELEASED)) bgClass = "bg-emerald-500/10 text-emerald-600 border-emerald-500/20";
-                                    else if (isJobOrderStatus(jo.status, JOB_ORDER_STATUS.SHORTAGE)) bgClass = "bg-destructive/10 text-destructive border-destructive/20";
+                                {cellJOs.map((jo) => {
+                                    let bgClass =
+                                        "bg-muted text-muted-foreground border-border";
+                                    if (
+                                        isJobOrderStatus(
+                                            jo.status,
+                                            JOB_ORDER_STATUS.PROCEED,
+                                            JOB_ORDER_STATUS.RELEASED
+                                        )
+                                    ) {
+                                        bgClass =
+                                            "bg-emerald-500/10 text-emerald-600 border-emerald-500/20";
+                                    } else if (
+                                        isJobOrderStatus(jo.status, JOB_ORDER_STATUS.SHORTAGE)
+                                    ) {
+                                        bgClass =
+                                            "bg-destructive/10 text-destructive border-destructive/20";
+                                    }
 
                                     return (
                                         <button
                                             key={`jo-${jo.jo_id}`}
+                                            type="button"
                                             onClick={() => handleSelectJO(jo)}
                                             className={`w-full text-left truncate px-1.5 py-0.5 rounded text-[10px] font-semibold border ${bgClass} transition-transform hover:scale-98`}
                                             title={`Job Order Due: ${jo.jo_id} - ${jo.product_name}`}

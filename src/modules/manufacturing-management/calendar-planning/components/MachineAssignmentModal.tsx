@@ -160,7 +160,8 @@ export function MachineAssignmentModal({
                             Routes &amp; Work Center Assignment — {run.productCode}
                         </h3>
                         <p className="text-xs text-muted-foreground">
-                            {run.productName} · Date: {run.date} · {run.targetQty.toLocaleString()} units · {run.plannedHours}h ({run.shift})
+                            {run.productName} · Date: {run.date} · {run.targetQty.toLocaleString()}{" "}
+                            {product?.uomLabel ?? "PCS"} · {run.plannedHours}h
                         </p>
                     </div>
                     <button

@@ -187,6 +187,7 @@ export function useCalendarOfSchedule(apiEndpoint = "/api/manufacturing/calendar
                         autoSyncHours: input.autoSyncHours,
                         allocatedKg: 0,
                         linkedSoId: null,
+                        linkedSoIds: [],
                         status: "Active"
                     };
                     setRuns((prev) => [newRun, ...prev]);
@@ -417,13 +418,31 @@ export function useCalendarOfSchedule(apiEndpoint = "/api/manufacturing/calendar
     );
 
     const assignSalesOrder = useCallback(
-        async (runId: string, soId: string | null) => {
-            setRuns((prev) => prev.map((r) => (r.id === runId ? { ...r, linkedSoId: soId } : r)));
+        async (runId: string, soInput: string[] | string | null) => {
+            const rawList = Array.isArray(soInput)
+                ? soInput
+                : soInput
+                ? [soInput]
+                : [];
+            const soIds = Array.from(new Set(rawList.filter(Boolean)));
+            const primarySoId = soIds[0] ?? null;
+
+            setRuns((prev) =>
+                prev.map((r) =>
+                    r.id === runId
+                        ? { ...r, linkedSoId: primarySoId, linkedSoIds: soIds }
+                        : r
+                )
+            );
             try {
-                await updateScheduleRun(apiEndpoint, { id: runId, linkedSoId: soId });
-                if (soId) {
-                    const soNo = soMap.get(soId)?.orderNo ?? soId;
-                    toast.success(`Linked run to ${soNo}`);
+                await updateScheduleRun(apiEndpoint, {
+                    id: runId,
+                    linkedSoId: primarySoId,
+                    linkedSoIds: soIds
+                });
+                if (soIds.length > 0) {
+                    const labels = soIds.map((id) => soMap.get(id)?.orderNo ?? id).join(", ");
+                    toast.success(`Linked run to ${labels}`);
                 } else {
                     toast.success("Run designated as Buffer Stock");
                 }

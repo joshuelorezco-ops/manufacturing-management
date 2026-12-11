@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import type {
     BomIngredientItem,
     CalendarWorkspacePayload,
@@ -183,6 +186,41 @@ interface DirectusRouteAssignmentRow {
     work_center_id: number;
 }
 
+interface DirectusScheduleSoRow {
+    id?: number;
+    schedule_run_id: number;
+    sales_order_id: number;
+}
+
+const MULTI_SO_STORE_PATH = path.join(os.tmpdir(), "vos-calendar-planning-multi-so.json");
+
+async function readMultiSoFallbackStore(): Promise<Record<string, number[]>> {
+    try {
+        const raw = await fs.readFile(MULTI_SO_STORE_PATH, "utf8");
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            return parsed as Record<string, number[]>;
+        }
+    } catch {
+        // Store file may not exist yet
+    }
+    return {};
+}
+
+async function writeMultiSoFallbackRun(runId: string, soIds: number[]): Promise<void> {
+    try {
+        const store = await readMultiSoFallbackStore();
+        if (soIds.length === 0) {
+            delete store[runId];
+        } else {
+            store[runId] = soIds;
+        }
+        await fs.writeFile(MULTI_SO_STORE_PATH, JSON.stringify(store), "utf8");
+    } catch {
+        // Best-effort persistence fallback
+    }
+}
+
 interface DirectusUnitRow {
     unit_id: number;
     unit_name?: string | null;
@@ -275,7 +313,9 @@ export async function GET() {
             salesOrdersRes,
             soDetailsRes,
             customersRes,
-            onhandByProduct
+            onhandByProduct,
+            scheduleSoRowsRes,
+            multiSoFallbackStore
         ] = await Promise.all([
             fetchItems<DirectusScheduleRunRow>(
                 "/items/bia_calendar_schedule_runs?limit=-1&sort=-schedule_date,-schedule_run_id&filter[status][_neq]=Cancelled",
@@ -337,7 +377,12 @@ export async function GET() {
                 "/items/customer?limit=500&fields=customer_code,customer_name,store_name",
                 directusHeaders
             ).catch(() => [] as DirectusCustomerRow[]),
-            fetchSpringOnhandByProduct()
+            fetchSpringOnhandByProduct(),
+            fetchItems<DirectusScheduleSoRow>(
+                "/items/bia_calendar_schedule_sales_orders?limit=-1&fields=id,schedule_run_id,sales_order_id",
+                directusHeaders
+            ).catch(() => null as DirectusScheduleSoRow[] | null),
+            readMultiSoFallbackStore()
         ]);
 
         const postedRunIds = new Set<number>(
@@ -588,6 +633,18 @@ export async function GET() {
             routeAssignByRun.set(runId, existing);
         }
 
+        const scheduleSosByRun = new Map<number, number[]>();
+        if (Array.isArray(scheduleSoRowsRes)) {
+            for (const row of scheduleSoRowsRes) {
+                const runId = Number(row.schedule_run_id);
+                const soId = Number(row.sales_order_id);
+                if (!runId || !soId) continue;
+                const list = scheduleSosByRun.get(runId) || [];
+                if (!list.includes(soId)) list.push(soId);
+                scheduleSosByRun.set(runId, list);
+            }
+        }
+
         const defaultWcId = workCenters[0]?.id ?? 1;
         const runs: ScheduledRun[] = runsRes.map((row) => {
             const prodId = Number(row.product_id || 0);
@@ -610,7 +667,7 @@ export async function GET() {
                         bomIngredients.length > 0
                             ? bomIngredients.reduce((sum, item) => sum + item.availableStock, 0)
                             : Math.round(planningOnhandByProduct.get(prodId) || 0),
-                    uomLabel: "PCS",
+                    uomLabel: unitMap.get(Number(prodRow?.unit_of_measurement || 0)) || "PCS",
                     bomIngredients,
                     routes,
                     activeVersions
@@ -620,6 +677,31 @@ export async function GET() {
             }
 
             const wcId = Number(row.work_center_id || defaultWcId);
+            const runIdNum = Number(row.schedule_run_id);
+            const scalarSoId = row.sales_order_id ? Number(row.sales_order_id) : null;
+            const childSoIds = scheduleSosByRun.get(runIdNum) || [];
+            const fallbackIds = Array.isArray(multiSoFallbackStore[String(runIdNum)])
+                ? multiSoFallbackStore[String(runIdNum)].filter((n) => Number.isFinite(n) && n > 0)
+                : [];
+            const mergedSoNums: number[] = [];
+            if (childSoIds.length > 0) {
+                for (const id of childSoIds) {
+                    if (!mergedSoNums.includes(id)) mergedSoNums.push(id);
+                }
+            } else if (
+                scalarSoId !== null &&
+                fallbackIds.length > 0 &&
+                fallbackIds.includes(scalarSoId)
+            ) {
+                for (const id of fallbackIds) {
+                    if (!mergedSoNums.includes(id)) mergedSoNums.push(id);
+                }
+            }
+            if (scalarSoId !== null && !mergedSoNums.includes(scalarSoId)) {
+                mergedSoNums.unshift(scalarSoId);
+            }
+            const linkedSoIds = mergedSoNums.map((id) => `SO-${id}`);
+
             return {
                 id: String(row.schedule_run_id),
                 jobOrderNo: row.run_code || `SCH-${row.schedule_run_id}`,
@@ -638,7 +720,8 @@ export async function GET() {
                 allocatedKg: Math.max(0, Math.round(Number(row.allocated_material_kg || 0))),
                 ingredientAllocations: matAllocByRun.get(Number(row.schedule_run_id)) || {},
                 routeWorkCenters: routeAssignByRun.get(Number(row.schedule_run_id)) || {},
-                linkedSoId: row.sales_order_id ? `SO-${row.sales_order_id}` : null,
+                linkedSoId: linkedSoIds[0] ?? null,
+                linkedSoIds,
                 status: row.status || "Active"
             };
         });
@@ -790,9 +873,24 @@ export async function PATCH(request: Request) {
             ingredientAllocations?: { materialProductId: number; allocatedQty: number }[];
             routeAssignments?: { routeId: number; workCenterId: number }[];
             linkedSoId?: string | null;
+            linkedSoIds?: string[];
         };
 
         const headers = getDirectusHeaders();
+        const targetNumericSoIds: number[] | null = Array.isArray(body.linkedSoIds)
+            ? Array.from(
+                  new Set(
+                      body.linkedSoIds
+                          .map(parseSoIdToNumeric)
+                          .filter((n): n is number => n !== null)
+                  )
+              )
+            : body.linkedSoId !== undefined
+            ? (() => {
+                  const num = parseSoIdToNumeric(body.linkedSoId);
+                  return num !== null ? [num] : [];
+              })()
+            : null;
 
         // Post action: lock run (status = 'Released')
         if (body.action === "post" && body.id) {
@@ -838,19 +936,22 @@ export async function PATCH(request: Request) {
                         { status: 400 }
                     );
                 }
-                // Validate SO product match when linking a Sales Order
-                const numericSoId = parseSoIdToNumeric(body.linkedSoId);
-                if (body.linkedSoId !== undefined && numericSoId !== null && checkJson.data?.product_id) {
+                // Validate SO product match when linking one or more Sales Orders
+                if (targetNumericSoIds !== null && targetNumericSoIds.length > 0 && checkJson.data?.product_id) {
                     const soDetails = await fetchItems<DirectusSalesOrderDetailRow>(
-                        `/items/sales_order_details?limit=-1&filter[order_id][_eq]=${numericSoId}&fields=detail_id,order_id,product_id`,
+                        `/items/sales_order_details?limit=-1&filter[order_id][_in]=${targetNumericSoIds.join(",")}&fields=detail_id,order_id,product_id`,
                         headers
                     ).catch(() => [] as DirectusSalesOrderDetailRow[]);
-                    const hasProduct = soDetails.some(
-                        (d) => Number(d.product_id) === Number(checkJson.data?.product_id)
+                    const targetProdId = Number(checkJson.data?.product_id);
+                    const validOrderIds = new Set(
+                        soDetails
+                            .filter((d) => Number(d.product_id) === targetProdId)
+                            .map((d) => Number(d.order_id))
                     );
-                    if (!hasProduct) {
+                    const hasMismatch = targetNumericSoIds.some((id) => !validOrderIds.has(id));
+                    if (hasMismatch) {
                         return NextResponse.json(
-                            { error: "Selected Sales Order does not contain this run's product." },
+                            { error: "One or more selected Sales Orders do not contain this run's product." },
                             { status: 400 }
                         );
                     }
@@ -1086,8 +1187,8 @@ export async function PATCH(request: Request) {
         if (body.allocatedKg !== undefined) {
             patchPayload.allocated_material_kg = Math.max(0, Math.round(Number(body.allocatedKg) || 0));
         }
-        if (body.linkedSoId !== undefined) {
-            patchPayload.sales_order_id = parseSoIdToNumeric(body.linkedSoId);
+        if (targetNumericSoIds !== null) {
+            patchPayload.sales_order_id = targetNumericSoIds[0] ?? null;
         }
 
         const res = await fetch(
@@ -1105,6 +1206,41 @@ export async function PATCH(request: Request) {
                 { error: `Failed to update schedule run (${res.status}): ${errText}` },
                 { status: res.status }
             );
+        }
+
+        if (targetNumericSoIds !== null) {
+            await writeMultiSoFallbackRun(String(body.id), targetNumericSoIds);
+            // Best-effort sync to optional child table if present in Directus
+            try {
+                const existingLinks = await fetchItems<DirectusScheduleSoRow>(
+                    `/items/bia_calendar_schedule_sales_orders?limit=-1&filter[schedule_run_id][_eq]=${encodeURIComponent(body.id)}&fields=id`,
+                    headers
+                );
+                await Promise.all(
+                    existingLinks
+                        .filter((l) => l.id)
+                        .map((l) =>
+                            fetch(
+                                `${DIRECTUS_URL}/items/bia_calendar_schedule_sales_orders/${l.id}`,
+                                { method: "DELETE", headers }
+                            )
+                        )
+                );
+                if (targetNumericSoIds.length > 0) {
+                    await fetch(`${DIRECTUS_URL}/items/bia_calendar_schedule_sales_orders`, {
+                        method: "POST",
+                        headers,
+                        body: JSON.stringify(
+                            targetNumericSoIds.map((soId) => ({
+                                schedule_run_id: Number(body.id),
+                                sales_order_id: soId
+                            }))
+                        )
+                    });
+                }
+            } catch {
+                // Optional child table may not exist in Directus; primary column + fallback store handle it
+            }
         }
 
         const json = (await res.json()) as { data?: DirectusScheduleRunRow };
@@ -1157,6 +1293,7 @@ export async function DELETE(request: Request) {
             );
         }
 
+        await writeMultiSoFallbackRun(String(id), []);
         return NextResponse.json({ ok: true });
     } catch (error) {
         console.error("[BIA Calendar of Schedule API] DELETE Error:", error);

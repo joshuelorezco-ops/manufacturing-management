@@ -45,6 +45,7 @@ export interface UpdateScheduleRunPayload {
     autoSyncHours?: boolean;
     allocatedKg?: number;
     linkedSoId?: string | null;
+    linkedSoIds?: string[];
 }
 
 export async function updateScheduleRun(

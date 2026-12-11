@@ -51,9 +51,9 @@ export function MachineAssignmentTab({
                             <tr>
                                 <th className="px-4 py-3 font-bold">Date</th>
                                 <th className="px-4 py-3 font-bold">Finished Good</th>
+                                <th className="px-4 py-3 font-bold">UOM</th>
                                 <th className="px-4 py-3 font-bold text-right">Target Qty</th>
                                 <th className="px-4 py-3 font-bold text-right">Planned Hours</th>
-                                <th className="px-4 py-3 font-bold">Shift</th>
                                 <th className="px-4 py-3 font-bold">Assigned Work Center</th>
                             </tr>
                         </thead>
@@ -65,32 +65,35 @@ export function MachineAssignmentTab({
                                     </td>
                                 </tr>
                             ) : (
-                                paginatedRuns.map((run) => (
-                                    <tr
-                                        key={run.id}
-                                        onClick={() => setSelectedRunId(run.id)}
-                                        className="cursor-pointer hover:bg-primary/5 transition-colors"
-                                        title="Click to configure routes and work center assignments"
-                                    >
-                                        <td className="px-4 py-3 font-medium whitespace-nowrap">{run.date}</td>
-                                        <td className="px-4 py-3">
-                                            <div className="font-bold text-foreground">{run.productCode}</div>
-                                            <div className="text-[11px] text-muted-foreground">{run.productName}</div>
-                                        </td>
-                                        <td className="px-4 py-3 text-right font-semibold">
-                                            {run.targetQty.toLocaleString()}
-                                        </td>
-                                        <td className="px-4 py-3 text-right font-semibold">
-                                            {run.plannedHours}h
-                                        </td>
-                                        <td className="px-4 py-3 text-muted-foreground whitespace-nowrap">
-                                            {run.shift}
-                                        </td>
-                                        <td className="px-4 py-3 font-semibold text-primary whitespace-nowrap">
-                                            {workCenterMap.get(run.workCenterId) ?? `Work Center #${run.workCenterId}`}
-                                        </td>
-                                    </tr>
-                                ))
+                                paginatedRuns.map((run) => {
+                                    const prod = productMap.get(run.productId);
+                                    return (
+                                        <tr
+                                            key={run.id}
+                                            onClick={() => setSelectedRunId(run.id)}
+                                            className="cursor-pointer hover:bg-primary/5 transition-colors"
+                                            title="Click to configure routes and work center assignments"
+                                        >
+                                            <td className="px-4 py-3 font-medium whitespace-nowrap">{run.date}</td>
+                                            <td className="px-4 py-3">
+                                                <div className="font-bold text-foreground">{run.productCode}</div>
+                                                <div className="text-[11px] text-muted-foreground">{run.productName}</div>
+                                            </td>
+                                            <td className="px-4 py-3 font-medium text-muted-foreground whitespace-nowrap">
+                                                {prod?.uomLabel ?? "PCS"}
+                                            </td>
+                                            <td className="px-4 py-3 text-right font-semibold">
+                                                {run.targetQty.toLocaleString()}
+                                            </td>
+                                            <td className="px-4 py-3 text-right font-semibold">
+                                                {run.plannedHours}h
+                                            </td>
+                                            <td className="px-4 py-3 font-semibold text-primary whitespace-nowrap">
+                                                {workCenterMap.get(run.workCenterId) ?? `Work Center #${run.workCenterId}`}
+                                            </td>
+                                        </tr>
+                                    );
+                                })
                             )}
                         </tbody>
                     </table>
